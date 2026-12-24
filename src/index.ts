@@ -1,2 +1,4 @@
-// oxlint-disable-next-line unicorn/require-module-specifiers -- The package entry point must remain an empty module until it exposes an API.
-export {};
+export type { ParseOptions } from './parse.js';
+export { CsvParseError, parse } from './parse.js';
+export type { CsvColumn, CsvColumnKey, CsvValue, StringifyOptions } from './stringify.js';
+export { stringify } from './stringify.js';

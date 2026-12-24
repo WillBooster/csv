@@ -1,0 +1,115 @@
+import { describe, expect, test } from 'vitest';
+
+import type { ParseOptions } from '../../src/index.js';
+import { CsvParseError, parse } from '../../src/index.js';
+
+describe('rows', () => {
+  test.each<[string, string, string[][], ParseOptions?]>([
+    ['no input', '', []],
+    ['only a byte order mark', '\uFEFF', []],
+    ['a byte order mark before a quote', '\uFEFF"a",b', [['a', 'b']]],
+    [
+      'no line break at the end',
+      'a,b\n1,',
+      [
+        ['a', 'b'],
+        ['1', ''],
+      ],
+    ],
+    ['mixed row ends', 'a\r\nb\rc\nd\r', [['a'], ['b'], ['c'], ['d']]],
+    [
+      'quoted delimiters, quotes, and line breaks',
+      '"a,""b""","\r\n\r\n"\r\n"""",""',
+      [
+        ['a,"b"', '\r\n\r\n'],
+        ['"', ''],
+      ],
+    ],
+    ['empty lines', 'a\n\n""\n', [['a'], [''], ['']]],
+    [
+      'skipped empty lines',
+      '\n\r\na,b\n\r\n,\n\n',
+      [
+        ['a', 'b'],
+        ['', ''],
+      ],
+      { skipEmptyLines: true },
+    ],
+    ['a quoted empty field, which is not an empty line', '""\n', [['']], { skipEmptyLines: true }],
+    ['whitespace, which is not an empty line', ' \n', [[' ']], { skipEmptyLines: true }],
+    ['trimmed whitespace-only lines', 'a\n \t\nb', [['a'], ['b']], { skipEmptyLines: true, trim: true }],
+    ['whitespace kept by default', ' a , b', [[' a ', ' b']]],
+    ['trimmed whitespace', ' a b\t, " c " ,\u3000d\u3000', [['a b', ' c ', 'd']], { trim: true }],
+    ['a trimmed tab delimiter', ' a\t\t "b" \t', [['a', '', 'b', '']], { delimiter: '\t', trim: true }],
+    ['another delimiter', 'a,b;"c;d"', [['a,b', 'c;d']], { delimiter: ';' }],
+    ['inconsistent column counts', 'a,b\n1\n1,2,3', [['a', 'b'], ['1'], ['1', '2', '3']], { relaxColumnCount: true }],
+  ])('reads %s', (_, input, expected, options) => {
+    expect(parse(input, options)).toEqual(expected);
+  });
+});
+
+describe('records', () => {
+  test('are named by the header row', () => {
+    expect(parse('id,name\n1,Alice\n2,Bob\n', { columns: true })).toEqual([
+      { id: '1', name: 'Alice' },
+      { id: '2', name: 'Bob' },
+    ]);
+  });
+
+  test('are named by the given columns, with every row being data', () => {
+    expect(parse('1,Alice\n2,Bob\n', { columns: ['id', 'name'] })).toEqual([
+      { id: '1', name: 'Alice' },
+      { id: '2', name: 'Bob' },
+    ]);
+  });
+
+  test('lack missing columns and drop excess fields when column counts are relaxed', () => {
+    const records = parse('a,b\n1\n1,2,3', { columns: true, relaxColumnCount: true });
+    expect(records.map((record) => Object.entries(record))).toEqual([
+      [['a', '1']],
+      [
+        ['a', '1'],
+        ['b', '2'],
+      ],
+    ]);
+  });
+
+  test('hold columns named after members of Object.prototype', () => {
+    const [record] = parse('__proto__,constructor\n1,2', { columns: true });
+    expect(Object.entries(record ?? {})).toEqual([
+      ['__proto__', '1'],
+      ['constructor', '2'],
+    ]);
+    expect(Object.getPrototypeOf(record)).toBe(Object.prototype);
+  });
+});
+
+describe('malformed input', () => {
+  test.each<[string, string, number, number, (ParseOptions & { columns?: true })?]>([
+    ['a quote in an unquoted field', 'a,b\n1,b"c"', 2, 4],
+    ['a space before a quote without trimming', 'a, "b"', 1, 4],
+    ['a character after a closing quote', '"a\r\nb",c\r"d"e', 3, 4],
+    ['an unterminated quote, at its opening quote', '\uFEFFa,"b\nc""\n', 1, 3],
+    ['a short row', 'a,b\n"1\n",2\n3\n', 4, 1],
+    ['a long row', 'a\n1,2', 2, 1],
+    ['an empty line among rows of several fields', 'a,b\n\n1,2', 2, 1],
+    ['a duplicate column name', '\na,b,a\n1,2,3', 2, 1, { columns: true, skipEmptyLines: true }],
+  ])('reports the position of %s', (_, input, line, column, options) => {
+    let error: unknown;
+    try {
+      parse(input, options as ParseOptions);
+    } catch (error_) {
+      error = error_;
+    }
+    expect(error).toBeInstanceOf(CsvParseError);
+    expect(error).toMatchObject({ column, line, name: 'CsvParseError' });
+  });
+
+  test.each(['', '::', '"', '\n', '\r'])('rejects the delimiter %j', (delimiter) => {
+    expect(() => parse('a', { delimiter })).toThrow(TypeError);
+  });
+
+  test('rejects duplicate given columns', () => {
+    expect(() => parse('1,2', { columns: ['a', 'a'] })).toThrow(TypeError);
+  });
+});
