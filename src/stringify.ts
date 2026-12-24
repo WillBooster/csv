@@ -169,12 +169,10 @@ function getNeedsQuotesPattern(delimiter: string): RegExp {
 }
 
 function toText(value: unknown): string {
+  if (typeof value === 'number' || typeof value === 'bigint' || typeof value === 'boolean') return String(value);
   if (value === undefined || value === null) return '';
   if (isDate(value)) return value.toISOString();
-  if (typeof value === 'object' || typeof value === 'function' || typeof value === 'symbol') {
-    throw new TypeError(`Cannot write a value of type ${typeof value} as a CSV field.`);
-  }
-  return String(value);
+  throw new TypeError(`Cannot write a value of type ${typeof value} as a CSV field.`);
 }
 
 function isDate(value: unknown): value is Date {
