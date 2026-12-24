@@ -1,9 +1,8 @@
 import { assertDelimiter } from './delimiter.js';
 
-const LF = 0x0a;
-const CR = 0x0d;
-const QUOTE = 0x22;
-const BYTE_ORDER_MARK = 0xfe_ff;
+const BYTE_ORDER_MARK = '\uFEFF';
+const CHUNK_LENGTH = 8192;
+const MAX_NAME_LENGTH_IN_MESSAGE = 100;
 
 export interface ParseOptions {
   /** One UTF-16 code unit other than a double quote, CR, and LF. Defaults to `,`. */
@@ -42,6 +41,7 @@ export class CsvParseError extends Error {
  * (every row is data). A leading byte order mark is ignored. Column names must be unique.
  *
  * @throws {CsvParseError} if the input is malformed.
+ * @throws {TypeError} if the input is not a string or an option is invalid.
  */
 export function parse(input: string, options?: ParseOptions & { columns?: false }): string[][];
 export function parse<const Name extends string>(
@@ -56,143 +56,204 @@ export function parse(
   input: string,
   options: ParseOptions & { columns?: boolean | readonly string[] } = {}
 ): string[][] | Partial<Record<string, string>>[] {
-  const { columns = false } = options;
-  let names = typeof columns === 'boolean' ? undefined : columns;
-  if (names) assertUniqueNames(names, (message) => new TypeError(message));
+  if (typeof input !== 'string') throw new TypeError('The input must be a string.');
+  const { columns = false, relaxColumnCount = false, skipEmptyLines = false } = options;
+  assertColumns(columns);
+  let expectedCount = Array.isArray(columns) ? columns.length : undefined;
+  let toRecord = Array.isArray(columns) ? createRecordFactory(columns, (message) => new TypeError(message)) : undefined;
 
-  const rows = readRows(input, options, names?.length);
-  if (!columns) return Array.from(rows, ({ fields }) => fields);
-
+  const reader = new RowReader(input, options);
+  const rows: string[][] = [];
   const records: Record<string, string>[] = [];
-  for (const { fields, start } of rows) {
-    if (names) {
-      records.push(createRecord(names, fields));
-    } else {
-      assertUniqueNames(fields, (message) => createError(input, start, message));
-      names = fields;
+  while (reader.position < input.length) {
+    const start = reader.position;
+    const count = reader.readRow();
+    if (reader.isEmptyLine && skipEmptyLines) continue;
+
+    expectedCount ??= count;
+    if (count !== expectedCount && !relaxColumnCount) {
+      throw createError(input, start, `Expected ${expectedCount} fields but found ${count}`);
     }
+    if (toRecord) {
+      records.push(toRecord(reader.fields, count));
+      continue;
+    }
+    // The copy has no spare capacity, unlike an array that grew field by field.
+    const fields = reader.fields.slice(0, count);
+    if (columns) toRecord = createRecordFactory(fields, (message) => createError(input, start, message));
+    else rows.push(fields);
   }
-  return records;
+  return columns ? records : rows;
+}
+
+function assertColumns(columns: unknown): void {
+  if (columns && columns !== true && !Array.isArray(columns)) {
+    throw new TypeError('`columns` must be a boolean or an array of names.');
+  }
+}
+
+function createRecordFactory(
+  names: readonly string[],
+  createNameError: (message: string) => Error
+): (fields: readonly string[], fieldCount: number) => Record<string, string> {
+  assertUniqueNames(names, createNameError);
+  if (names.some((name) => name in Object.prototype)) {
+    // Assignment would call the inherited setter of `__proto__`, and throw for every name if Object.prototype is frozen.
+    return (fields, fieldCount) =>
+      Object.fromEntries(names.slice(0, fieldCount).map((name, i) => [name, fields[i] as string]));
+  }
+  return (fields, fieldCount) => {
+    const record: Record<string, string> = {};
+    const count = Math.min(names.length, fieldCount);
+    for (let i = 0; i < count; i++) {
+      record[names[i] as string] = fields[i] as string;
+    }
+    return record;
+  };
 }
 
 function assertUniqueNames(names: readonly string[], createNameError: (message: string) => Error): void {
   const seen = new Set<string>();
   for (const name of names) {
-    if (seen.has(name)) throw createNameError(`The column name ${JSON.stringify(name)} is duplicated`);
+    if (typeof name !== 'string') throw createNameError('A column name must be a string');
+    if (seen.has(name)) {
+      const shownName =
+        name.length > MAX_NAME_LENGTH_IN_MESSAGE ? `${name.slice(0, MAX_NAME_LENGTH_IN_MESSAGE)}…` : name;
+      throw createNameError(`The column name ${JSON.stringify(shownName)} is duplicated`);
+    }
     seen.add(name);
   }
 }
 
-function* readRows(
-  input: string,
-  options: ParseOptions,
-  columnCount: number | undefined
-): Generator<{ fields: string[]; start: number }> {
-  const { delimiter = ',', relaxColumnCount = false, skipEmptyLines = false, trim = false } = options;
-  assertDelimiter(delimiter);
-  const delimiterCode = delimiter.codePointAt(0);
+/**
+ * Reads rows by jumping to the next special character. Each `next*` property caches the first occurrence at or after
+ * the last position it was requested for, so that every search covers the input only once.
+ */
+class RowReader {
+  position: number;
+  /** Starts with the fields of the last row. Reused for every row, so it may end with fields of earlier rows. */
+  readonly fields: string[] = [];
+  isEmptyLine = false;
 
-  let expectedCount = columnCount;
-  let position = input.codePointAt(0) === BYTE_ORDER_MARK ? 1 : 0;
-  while (position < input.length) {
-    const start = position;
-    let field = readField(input, position, delimiterCode, trim);
-    const fields = [field.text];
-    while (input.codePointAt(field.end) === delimiterCode) {
-      field = readField(input, field.end + 1, delimiterCode, trim);
-      fields.push(field.text);
+  private readonly input: string;
+  private readonly delimiter: string;
+  private readonly trim: boolean;
+  private nextDelimiter = -1;
+  private nextQuote = -1;
+  private nextLf = -1;
+  private nextCr = -1;
+  private chunk: string;
+  private chunkStart = 0;
+  private chunkEnd: number;
+
+  constructor(input: string, { delimiter = ',', trim = false }: ParseOptions) {
+    assertDelimiter(delimiter);
+    this.input = input;
+    this.delimiter = delimiter;
+    this.trim = trim;
+    this.position = input.startsWith(BYTE_ORDER_MARK) ? 1 : 0;
+    this.chunk = input;
+    this.chunkEnd = input.length <= CHUNK_LENGTH ? input.length : 0;
+  }
+
+  /** Returns the number of fields. */
+  readRow(): number {
+    const { fields, input, trim } = this;
+    let count = 0;
+    let isQuoted: boolean;
+    let position = this.position - 1;
+    do {
+      position++;
+      if (trim) position = this.skipWhitespace(position);
+      if (this.nextQuote < position) this.nextQuote = this.findFrom('"', position);
+      isQuoted = this.nextQuote === position && position < input.length;
+      fields[count++] = isQuoted ? this.readQuotedField(position) : this.readUnquotedField(position);
+      position = this.position;
+    } while (input.charAt(position) === this.delimiter);
+
+    this.isEmptyLine = count === 1 && !isQuoted && fields[0] === '';
+    this.position += input.startsWith('\r\n', position) ? 2 : 1;
+    return count;
+  }
+
+  private readUnquotedField(start: number): string {
+    const end = this.findFieldEnd(start);
+    if (this.nextQuote < end) {
+      throw createError(this.input, this.nextQuote, 'Unexpected quote in an unquoted field');
     }
-    position = field.end + (input.startsWith('\r\n', field.end) ? 2 : 1);
+    this.position = end;
+    const text = this.copy(start, end);
+    return this.trim ? text.trimEnd() : text;
+  }
 
-    const isEmptyLine = fields.length === 1 && field.text === '' && !field.isQuoted;
-    if (isEmptyLine && skipEmptyLines) continue;
-
-    expectedCount ??= fields.length;
-    if (fields.length !== expectedCount && !relaxColumnCount) {
-      throw createError(input, start, `Expected ${expectedCount} fields but found ${fields.length}`);
+  private readQuotedField(openingQuote: number): string {
+    const { input } = this;
+    let hasEscape = false;
+    let closingQuote = input.indexOf('"', openingQuote + 1);
+    while (closingQuote !== -1 && input.charAt(closingQuote + 1) === '"') {
+      hasEscape = true;
+      closingQuote = input.indexOf('"', closingQuote + 2);
     }
-    yield { fields, start };
-  }
-}
+    if (closingQuote === -1) throw createError(input, openingQuote, 'Unterminated quoted field');
 
-function readField(
-  input: string,
-  position: number,
-  delimiterCode: number | undefined,
-  trim: boolean
-): { text: string; isQuoted: boolean; end: number } {
-  const start = trim ? skipWhitespace(input, position, delimiterCode) : position;
-  if (input.codePointAt(start) !== QUOTE) {
-    const end = findFieldEnd(input, start, delimiterCode);
-    const text = input.slice(start, end);
-    return { text: trim ? text.trimEnd() : text, isQuoted: false, end };
-  }
-
-  const closingQuote = findClosingQuote(input, start);
-  const end = trim ? skipWhitespace(input, closingQuote + 1, delimiterCode) : closingQuote + 1;
-  if (end < input.length && !isFieldEnd(input.codePointAt(end), delimiterCode)) {
-    throw createError(input, end, 'Unexpected character after a closing quote');
-  }
-  return { text: input.slice(start + 1, closingQuote).replaceAll('""', '"'), isQuoted: true, end };
-}
-
-function findFieldEnd(input: string, start: number, delimiterCode: number | undefined): number {
-  let position = start;
-  for (; position < input.length; position++) {
-    const code = input.codePointAt(position);
-    if (isFieldEnd(code, delimiterCode)) break;
-    if (code === QUOTE) throw createError(input, position, 'Unexpected quote in an unquoted field');
-  }
-  return position;
-}
-
-function findClosingQuote(input: string, openingQuote: number): number {
-  let position = input.indexOf('"', openingQuote + 1);
-  while (position !== -1 && input.codePointAt(position + 1) === QUOTE) {
-    position = input.indexOf('"', position + 2);
-  }
-  if (position === -1) throw createError(input, openingQuote, 'Unterminated quoted field');
-  return position;
-}
-
-function skipWhitespace(input: string, start: number, delimiterCode: number | undefined): number {
-  let position = start;
-  while (
-    position < input.length &&
-    !isFieldEnd(input.codePointAt(position), delimiterCode) &&
-    input.charAt(position).trim() === ''
-  ) {
-    position++;
-  }
-  return position;
-}
-
-function isFieldEnd(code: number | undefined, delimiterCode: number | undefined): boolean {
-  return code === delimiterCode || code === LF || code === CR;
-}
-
-function createRecord(names: readonly string[], fields: readonly string[]): Record<string, string> {
-  const record: Record<string, string> = {};
-  const count = Math.min(names.length, fields.length);
-  for (let i = 0; i < count; i++) {
-    const name = names[i] as string;
-    const value = fields[i] as string;
-    if (name === '__proto__') {
-      // Assignment would call the setter inherited from Object.prototype and lose the value.
-      Object.defineProperty(record, name, { configurable: true, enumerable: true, value, writable: true });
-    } else {
-      record[name] = value;
+    const end = this.trim ? this.skipWhitespace(closingQuote + 1) : closingQuote + 1;
+    if (end < input.length && !this.isFieldEnd(input.charAt(end))) {
+      throw createError(input, end, 'Unexpected character after a closing quote');
     }
+    this.position = end;
+    const text = this.copy(openingQuote + 1, closingQuote);
+    return hasEscape ? text.replaceAll('""', '"') : text;
   }
-  return record;
+
+  /** Returns the position of the next delimiter, line break, or end of the input. */
+  private findFieldEnd(start: number): number {
+    if (this.nextDelimiter < start) this.nextDelimiter = this.findFrom(this.delimiter, start);
+    if (this.nextLf < start) this.nextLf = this.findFrom('\n', start);
+    if (this.nextCr < start) this.nextCr = this.findFrom('\r', start);
+    return Math.min(this.nextDelimiter, this.nextLf, this.nextCr);
+  }
+
+  private findFrom(character: string, start: number): number {
+    const position = this.input.indexOf(character, start);
+    return position === -1 ? this.input.length : position;
+  }
+
+  private skipWhitespace(start: number): number {
+    const { input } = this;
+    let position = start;
+    for (; position < input.length; position++) {
+      const character = input.charAt(position);
+      if (this.isFieldEnd(character) || character.trim() !== '') break;
+    }
+    return position;
+  }
+
+  private isFieldEnd(character: string): boolean {
+    return character === this.delimiter || character === '\n' || character === '\r';
+  }
+
+  /**
+   * Returns a part of the input. Engines represent a substring as a reference to the original string, so a substring
+   * of the input would keep all of it in memory. This one refers to a copied chunk instead, unless the input is no
+   * longer than a chunk.
+   */
+  private copy(start: number, end: number): string {
+    if (end > this.chunkEnd) {
+      this.chunkStart = start;
+      this.chunkEnd = Math.max(end, start + CHUNK_LENGTH);
+      // Joining two strings copies them, whereas `+` may only refer to them.
+      this.chunk = [this.input.slice(start, start + 1), this.input.slice(start + 1, this.chunkEnd)].join('');
+    }
+    return this.chunk.slice(start - this.chunkStart, end - this.chunkStart);
+  }
 }
 
 function createError(input: string, position: number, message: string): CsvParseError {
   let line = 1;
-  let lineStart = input.codePointAt(0) === BYTE_ORDER_MARK ? 1 : 0;
+  let lineStart = input.startsWith(BYTE_ORDER_MARK) ? 1 : 0;
   for (let i = lineStart; i < position; i++) {
-    const code = input.codePointAt(i);
-    if (code === LF || (code === CR && input.codePointAt(i + 1) !== LF)) {
+    const character = input.charAt(i);
+    if (character === '\n' || (character === '\r' && input.charAt(i + 1) !== '\n')) {
       line++;
       lineStart = i + 1;
     }

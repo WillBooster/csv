@@ -39,6 +39,43 @@ test.each(['node', 'bun'])('the published package runs in %s as ESM and CommonJS
   expect(run(runtime, ['main.cjs'], consumerDirPath)).toBe(PROGRAM_OUTPUT);
 });
 
+test.each([
+  ['node', ['--expose-gc']],
+  ['bun', ['--expose-gc']],
+])('a field does not keep the parsed input in memory in %s', (runtime, runtimeArguments) => {
+  fs.writeFileSync(
+    path.join(consumerDirPath, 'memory.mjs'),
+    `import { parse } from '@willbooster/csv';
+
+const rowCount = 100_000;
+const fields = [];
+const getUsedMegabytes = async () => {
+  for (let i = 0; i < 3; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    globalThis.gc();
+  }
+  if (!globalThis.Bun) return process.memoryUsage().heapUsed / 1e6;
+  const { extraMemorySize, heapSize } = (await import('bun:jsc')).heapStats();
+  return (heapSize + extraMemorySize) / 1e6;
+};
+const keepField = (i) => {
+  const input = Array.from({ length: rowCount }, (_, j) => \`\${i},a field longer than a few characters \${j}\`).join('\\n');
+  fields.push(parse(input)[rowCount / 2][1]);
+};
+keepField(0);
+const before = await getUsedMegabytes();
+for (let i = 1; i <= 5; i++) keepField(i);
+const after = await getUsedMegabytes();
+process.stdout.write(JSON.stringify({ fieldCount: fields.length, megabytes: after - before }));
+`
+  );
+  const { megabytes } = JSON.parse(run(runtime, [...runtimeArguments, 'memory.mjs'], consumerDirPath)) as {
+    megabytes: number;
+  };
+  // The inputs hold more than 20 MB.
+  expect(megabytes).toBeLessThan(2);
+});
+
 test('the published types infer the results and reject unsupported values', () => {
   fs.writeFileSync(
     path.join(consumerDirPath, 'types.ts'),

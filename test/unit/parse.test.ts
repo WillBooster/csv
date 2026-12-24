@@ -42,6 +42,7 @@ describe('rows', () => {
     ['trimmed whitespace', ' a b\t, " c " ,\u3000d\u3000', [['a b', ' c ', 'd']], { trim: true }],
     ['a trimmed tab delimiter', ' a\t\t "b" \t', [['a', '', 'b', '']], { delimiter: '\t', trim: true }],
     ['another delimiter', 'a,b;"c;d"', [['a,b', 'c;d']], { delimiter: ';' }],
+    ['a delimiter that is half of a surrogate pair', 'a\uD83D\uDE00', [['a', '\uDE00']], { delimiter: '\uD83D' }],
     ['inconsistent column counts', 'a,b\n1\n1,2,3', [['a', 'b'], ['1'], ['1', '2', '3']], { relaxColumnCount: true }],
   ])('reads %s', (_, input, expected, options) => {
     expect(parse(input, options)).toEqual(expected);
@@ -82,6 +83,18 @@ describe('records', () => {
     ]);
     expect(Object.getPrototypeOf(record)).toBe(Object.prototype);
   });
+
+  test('hold such columns even when Object.prototype is read-only', () => {
+    const descriptor = Object.getOwnPropertyDescriptor(Object.prototype, 'toString') as PropertyDescriptor;
+    Object.defineProperty(Object.prototype, 'toString', { ...descriptor, writable: false });
+    try {
+      expect(parse('toString\n1', { columns: true }).map((record) => Object.entries(record))).toEqual([
+        [['toString', '1']],
+      ]);
+    } finally {
+      Object.defineProperty(Object.prototype, 'toString', descriptor);
+    }
+  });
 });
 
 describe('malformed input', () => {
@@ -109,7 +122,19 @@ describe('malformed input', () => {
     expect(() => parse('a', { delimiter })).toThrow(TypeError);
   });
 
-  test('rejects duplicate given columns', () => {
-    expect(() => parse('1,2', { columns: ['a', 'a'] })).toThrow(TypeError);
+  test.each([[['a', 'a']], [['a', undefined]], ['ab'], [new Set(['a', 'b'])]])('rejects the columns %o', (columns) => {
+    expect(() => parse('1,2', { columns: columns as string[] })).toThrow(TypeError);
+  });
+
+  test('quotes only the beginning of a long duplicate column name', () => {
+    const name = 'a'.repeat(100_000);
+    let message = '';
+    try {
+      parse(`${name},${name}`, { columns: true });
+    } catch (error) {
+      ({ message } = error as CsvParseError);
+    }
+    expect(message).toMatch(/"a+…" is duplicated/);
+    expect(message.length).toBeLessThan(200);
   });
 });
