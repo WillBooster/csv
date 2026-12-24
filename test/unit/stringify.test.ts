@@ -1,0 +1,88 @@
+import { describe, expect, test } from 'vitest';
+
+import type { CsvValue } from '../../src/index.js';
+import { stringify } from '../../src/index.js';
+
+test('writes each type of value', () => {
+  // oxlint-disable-next-line unicorn/no-null -- `null` is a supported value.
+  const row = ['a', '', undefined, null, -1, 1.5, 10n, true, false, new Date(0)];
+  expect(stringify([row])).toBe('a,,,,-1,1.5,10,true,false,1970-01-01T00:00:00.000Z\n');
+});
+
+test.each([{}, () => 1, Symbol('a'), new Date(Number.NaN)])('rejects the unsupported value %o', (value) => {
+  expect(() => stringify([[value as CsvValue]])).toThrow();
+});
+
+test.each(['\n', '\r\n', '\r'] as const)('quotes every kind of line break with the record delimiter %j', (end) => {
+  expect(stringify([['a\nb', 'a\rb', 'a\r\nb', 'a"b', 'a,b', 'a b']], { recordDelimiter: end })).toBe(
+    `"a\nb","a\rb","a\r\nb","a""b","a,b",a b${end}`
+  );
+});
+
+test('quotes the given delimiter instead of commas', () => {
+  expect(stringify([['a,b', 'a\tb']], { delimiter: '\t' })).toBe('a,b\t"a\tb"\n');
+});
+
+test('distinguishes a row with one empty field from an empty line', () => {
+  expect(stringify([[''], [undefined], []])).toBe('""\n""\n\n');
+});
+
+test('starts with a byte order mark on request', () => {
+  expect(stringify([['a']], { bom: true })).toBe('\uFEFFa\n');
+});
+
+describe('records', () => {
+  const records = [
+    { id: 1, name: 'Alice' },
+    { id: 2, name: 'Bob' },
+  ];
+
+  test('are written below a header row by default', () => {
+    expect(stringify(records)).toBe('id,name\n1,Alice\n2,Bob\n');
+    expect(stringify(records, { header: false })).toBe('1,Alice\n2,Bob\n');
+  });
+
+  test('are written with the selected columns, order, and header names', () => {
+    expect(stringify(records, { columns: [{ key: 'name', header: 'Full, name' }, 'id'] })).toBe(
+      '"Full, name",id\nAlice,1\nBob,2\n'
+    );
+  });
+
+  test('keep keys that only later records have', () => {
+    expect(stringify<Record<string, CsvValue>>([{ a: 1 }, { b: 2, constructor: 3 }])).toBe(
+      'a,b,constructor\n1,,\n,2,3\n'
+    );
+  });
+
+  test('are written as a header row alone when there is no record', () => {
+    expect(stringify([] as typeof records, { columns: ['id', 'name'] })).toBe('id,name\n');
+    expect(stringify([])).toBe('');
+  });
+});
+
+test('rejects columns for rows', () => {
+  // @ts-expect-error -- The types reject this too.
+  expect(() => stringify([['a']], { columns: ['a'] })).toThrow(TypeError);
+});
+
+describe('formula neutralization', () => {
+  test.each(['=', '+', '-', '@', '\t', '\r', '\n', '＝', '＋', '－', '＠'])(
+    'prefixes strings starting with %j',
+    (start) => {
+      const [, field] = stringify([['x', `${start}1`]], { neutralizeFormulas: true }).split(/x,"?/);
+      expect(field?.startsWith(`'${start}1`)).toBe(true);
+    }
+  );
+
+  test('covers header names', () => {
+    expect(stringify([{ '=1+1': '=2' }], { neutralizeFormulas: true })).toBe("'=1+1\n'=2\n");
+  });
+
+  test('changes neither other types nor other strings', () => {
+    expect(stringify([[-1, -1n, 'a=1', '1-2', '']], { neutralizeFormulas: true })).toBe('-1,-1,a=1,1-2,\n');
+  });
+
+  test('is off by default', () => {
+    expect(stringify([['=1', '-1']])).toBe('=1,-1\n');
+  });
+});
