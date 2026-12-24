@@ -1,7 +1,9 @@
+import vm from 'node:vm';
+
 import { describe, expect, test } from 'vitest';
 
 import type { CsvValue } from '../../src/index.js';
-import { stringify } from '../../src/index.js';
+import { parse, stringify } from '../../src/index.js';
 
 test('writes each type of value', () => {
   // oxlint-disable-next-line unicorn/no-null -- `null` is a supported value.
@@ -25,6 +27,31 @@ test('quotes the given delimiter instead of commas', () => {
 
 test('distinguishes a row with one empty field from an empty line', () => {
   expect(stringify([[''], [undefined], []])).toBe('""\n""\n\n');
+});
+
+test('writes the holes of sparse arrays as empty fields', () => {
+  // oxlint-disable-next-line unicorn/no-new-array -- This makes a hole.
+  expect(stringify([new Array<string>(1), Object.assign([], { 0: 'a', 2: 'b' })])).toBe('""\na,,b\n');
+});
+
+test('writes dates of other realms', () => {
+  expect(stringify([[vm.runInNewContext('new Date(0)') as Date]])).toBe('1970-01-01T00:00:00.000Z\n');
+});
+
+test('does not start with a delimiter that would be read as a byte order mark', () => {
+  const options = { delimiter: '\uFEFF' };
+  expect(parse(stringify([['', 'a']], options), options)).toEqual([['', 'a']]);
+});
+
+test.each<[string, unknown, object?]>([
+  ['a record after a row', [['a'], { a: 1 }]],
+  ['a row after a record', [{ a: 1 }, ['a']]],
+  ['a string as a record', ['ab']],
+  ['data that is not an array', new Set([['a']])],
+  ['an unknown record delimiter', [['a']], { recordDelimiter: 'windows' }],
+  ['a column without a header name', [{ a: 1 }], { columns: [{ key: 'a' }] }],
+])('rejects %s', (_, data, options) => {
+  expect(() => stringify(data as string[][], options)).toThrow(TypeError);
 });
 
 test('starts with a byte order mark on request', () => {
