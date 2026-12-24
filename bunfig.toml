@@ -14,6 +14,7 @@ minimumReleaseAgeExcludes = [
   "@openai/codex",
   "@reviewfixloop/manifests",
   "@willbooster-private/agentic-workflows",
+  "@willbooster-private/ai-document",
   "@willbooster-private/ai-ocr",
   "@willbooster-private/code-analyzer",
   "@willbooster-private/judge",
@@ -100,6 +101,7 @@ sortImports = true
 sortPackageJson = true
 trailingComma = "es5"
 ignorePatterns = [
+  "/AGENTS.md",
   "**/.agents/**",
   "**/.claude/**",
   "**/.devcontainer/**",
