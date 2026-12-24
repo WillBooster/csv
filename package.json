@@ -19,6 +19,7 @@
     "dist/"
   ],
   "type": "module",
+  "sideEffects": false,
   "main": "dist/index.cjs",
   "module": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -58,16 +59,15 @@
     "@types/bun": "1.4.5",
     "@types/node": "26.6.12",
     "@willbooster/oxlint-config": "1.4.9",
-    "@willbooster/wb": "24.6.0",
+    "@willbooster/wb": "24.6.2",
     "build-ts": "21.0.47",
-    "lefthook": "2.3.2",
-    "oxlint": "1.97.0",
+    "lefthook": "2.3.3",
+    "oxlint": "1.98.0",
     "oxlint-tsgolint": "7.0.2009",
     "semantic-release": "26.0.2",
     "vitest": "5.1.2"
   },
   "engines": {
     "node": ">=24"
-  },
-  "sideEffects": false
+  }
 }
