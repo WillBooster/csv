@@ -225,7 +225,7 @@ class RowReader {
     }
     if (this.isFieldEnd(this.input.charCodeAt(start + 1))) {
       this.position = start + 1;
-      return this.input.charAt(start);
+      return this.isDiscarded ? '' : this.input.charAt(start);
     }
     const end = this.findFieldEnd(start);
     if (this.nextQuote < start) this.nextQuote = this.findFrom('"', start);
