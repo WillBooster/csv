@@ -129,7 +129,9 @@ function isAssignable(name: string): boolean {
 
 function assertUniqueNames(names: readonly string[], createNameError: (message: string) => Error): void {
   const seen = new Set<string>();
-  for (const name of names) {
+  // Reading by index checks what the records read, even if the array has an iterator of its own.
+  for (let i = 0; i < names.length; i++) {
+    const name: unknown = names[i];
     if (typeof name !== 'string') throw createNameError('A column name must be a string');
     if (seen.has(name)) {
       const shownName =
