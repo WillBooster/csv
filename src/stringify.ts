@@ -172,7 +172,9 @@ function createRecordReader(
   if (givenColumns !== undefined && !Array.isArray(givenColumns)) {
     throw new TypeError('`columns` must be an array.');
   }
-  const columns = copyArray<CsvColumn, NormalizedColumn>(givenColumns ?? collectKeys(records), normalizeColumn);
+  // Getters of a column may change the other ones.
+  const givenOrAllColumns = copyArray(givenColumns ?? collectKeys(records), (column) => column);
+  const columns = givenOrAllColumns.map((column) => normalizeColumn(column));
   if (columns.length === 0) return { items: [], toRow: assertRow };
 
   return {

@@ -145,6 +145,20 @@ describe('formula neutralization', () => {
   });
 });
 
+test('getters of a column do not change which columns are written', () => {
+  const columns: { key: 'id' | 'name' | 'note'; header: string }[] = [
+    {
+      key: 'id',
+      get header() {
+        columns[1] = { key: 'note', header: 'note' };
+        return 'ID';
+      },
+    },
+    { key: 'name', header: 'name' },
+  ];
+  expect(stringify([{ id: 1, name: 'a', note: 'b' }], { columns })).toBe('ID,name\n1,a\n');
+});
+
 test('options are read once', () => {
   let readCount = 0;
   const options = {
