@@ -27,6 +27,8 @@ export function assertFlag(name: string, value: unknown): void {
  */
 export function copyArray<T, U>(array: readonly T[], check: (item: T | undefined) => U): U[] {
   const copy: U[] = [];
-  for (let i = 0; i < array.length; i++) copy.push(check(array[i]));
+  // Getters may change the length.
+  const { length } = array;
+  for (let i = 0; i < length; i++) copy.push(check(array[i]));
   return copy;
 }

@@ -2,7 +2,7 @@ import vm from 'node:vm';
 
 import { describe, expect, test } from 'vitest';
 
-import type { CsvValue } from '../../src/index.js';
+import type { CsvColumn, CsvValue } from '../../src/index.js';
 import { parse, stringify } from '../../src/index.js';
 
 test('writes each type of value', () => {
@@ -35,6 +35,18 @@ test('writes the width that a row had before its getters ran', () => {
   const shrinking = ['a', 'b'];
   Object.defineProperty(shrinking, 0, { get: () => ((shrinking.length = 1), 'a') });
   expect(stringify([growing, shrinking])).toBe('a,b\na,\n');
+});
+
+test('writes only the columns that were given before their getters ran', () => {
+  const columns: CsvColumn<'id' | 'note'>[] = [];
+  columns.push({
+    key: 'id',
+    get header() {
+      columns.push('note');
+      return 'ID';
+    },
+  });
+  expect(stringify([{ id: 1, note: 'secret' }], { columns })).toBe('ID\n1\n');
 });
 
 test('writes the holes of sparse arrays as empty fields', () => {
