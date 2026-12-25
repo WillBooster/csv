@@ -3,7 +3,6 @@ import { assertDelimiter, assertFlags } from './options.js';
 const BYTE_ORDER_MARK = '\uFEFF';
 const FORMULA_START = /^[=+\-@\t\r\n＝＋－＠]/;
 const FIELDS_PER_CHUNK = 8192;
-const MAX_LENGTH_FOR_PATTERN = 1024;
 const needsQuotesPatterns = new Map<string, RegExp>();
 
 /**
@@ -67,11 +66,28 @@ export function stringify(
   assertDelimiter(delimiter);
   const format = { delimiter, needsQuotes: getNeedsQuotesPattern(delimiter), neutralizeFormulas, recordDelimiter };
 
+  try {
+    const rows = Array.isArray(data[0]) ? readRows(data, options) : readRecords(data, options);
+    return joinRows(rows, format, bom ? [BYTE_ORDER_MARK] : []);
+  } finally {
+    // Engines keep the last text that matched a pattern in memory (`RegExp.input`), so replace the field with a quote.
+    format.needsQuotes.test('"');
+  }
+}
+
+interface FieldFormat {
+  delimiter: string;
+  needsQuotes: RegExp;
+  neutralizeFormulas: boolean;
+  recordDelimiter: string;
+}
+
+function joinRows(rows: Iterable<readonly unknown[]>, format: FieldFormat, chunks: string[]): string {
+  const { delimiter, recordDelimiter } = format;
   // Joining the parts chunk by chunk frees them early and returns a string that does not refer to them.
-  const chunks: string[] = bom ? [BYTE_ORDER_MARK] : [];
   let parts: string[] = [];
   let fieldCount = 0;
-  for (const row of Array.isArray(data[0]) ? readRows(data, options) : readRecords(data, options)) {
+  for (const row of rows) {
     pushFields(parts, row, format);
     fieldCount += Math.max(row.length, 1);
     if (fieldCount >= FIELDS_PER_CHUNK) {
@@ -82,13 +98,6 @@ export function stringify(
   }
   if (parts.length > 0) chunks.push(parts.join(delimiter), recordDelimiter);
   return chunks.join('');
-}
-
-interface FieldFormat {
-  delimiter: string;
-  needsQuotes: RegExp;
-  neutralizeFormulas: boolean;
-  recordDelimiter: string;
 }
 
 /** Appends the row to `parts`, whose elements are joined with the delimiter. */
@@ -108,7 +117,7 @@ function* readRows(
   rows: readonly unknown[],
   options: RecordOptions & { columns?: readonly CsvColumn[] }
 ): Generator<readonly unknown[]> {
-  if (options.columns || options.header) {
+  if (options.columns !== undefined || options.header !== undefined) {
     throw new TypeError('`columns` and `header` apply only to records. Pass the header as the first row instead.');
   }
   for (const row of rows) {
@@ -125,8 +134,10 @@ function* readRecords(
   if (options.columns !== undefined && !Array.isArray(options.columns)) {
     throw new TypeError('`columns` must be an array.');
   }
-  // Unlike `map`, `Array.from` does not skip the holes of sparse arrays.
-  const columns = Array.from(options.columns ?? collectKeys(records), (column: CsvColumn | undefined) => {
+  const source: readonly unknown[] = options.columns ?? collectKeys(records);
+  // Reading by index finds the holes of sparse arrays, unlike `map`.
+  const columns = Array.from({ length: source.length }, (_, i) => {
+    const column = source[i] as CsvColumn | undefined;
     const { key, header } = typeof column === 'string' ? { key: column, header: column } : (column ?? {});
     if (typeof key !== 'string' || typeof header !== 'string') {
       throw new TypeError('A column must be a key or have a string `key` and a string `header`.');
@@ -162,14 +173,8 @@ function collectKeys(records: readonly object[]): string[] {
 
 function formatField(value: unknown, format: FieldFormat): string {
   let text = typeof value === 'string' ? value : toText(value);
-  if (format.neutralizeFormulas && typeof value === 'string' && FORMULA_START.test(text.charAt(0))) text = `'${text}`;
-  return hasSpecialCharacter(text, format) ? `"${text.replaceAll('"', '""')}"` : text;
-}
-
-function hasSpecialCharacter(text: string, { delimiter, needsQuotes }: FieldFormat): boolean {
-  // The pattern is faster for short fields, but engines keep the last text that matched in memory (`RegExp.input`).
-  if (text.length <= MAX_LENGTH_FOR_PATTERN) return needsQuotes.test(text);
-  return ['"', delimiter, '\n', '\r'].some((character) => text.includes(character)) || text.startsWith(BYTE_ORDER_MARK);
+  if (format.neutralizeFormulas && typeof value === 'string' && FORMULA_START.test(text)) text = `'${text}`;
+  return format.needsQuotes.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 
 /** Matches the delimiter, quotes, every line break, and a first character that would be read as a byte order mark. */

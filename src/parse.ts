@@ -1,6 +1,7 @@
 import { assertDelimiter, assertFlags } from './options.js';
 
 const BYTE_ORDER_MARK = '\uFEFF';
+const MIN_CHUNK_LENGTH = 256;
 const MAX_CHUNK_LENGTH = 8192;
 const MAX_LENGTH_IN_CHUNK = 1024;
 const MAX_NAME_LENGTH_IN_MESSAGE = 100;
@@ -154,7 +155,7 @@ class RowReader {
   private chunk = '';
   private chunkStart = 0;
   private chunkEnd = 0;
-  /** The number of characters of the chunk that fields refer to. */
+  /** The number of characters of the chunk that fields refer to, including up to two quotes and a delimiter for each. */
   private usedLength = MAX_CHUNK_LENGTH;
 
   constructor(input: string, { delimiter = ',', trim = false }: ParseOptions) {
@@ -185,6 +186,11 @@ class RowReader {
   }
 
   private readUnquotedField(start: number): string {
+    // Rows often have many empty fields, for which the searches below would be slow.
+    if (this.isFieldEnd(this.input.charAt(start))) {
+      this.position = start;
+      return '';
+    }
     const end = this.findFieldEnd(start);
     if (this.nextQuote < start) this.nextQuote = this.findFrom('"', start);
     if (this.nextQuote < end) {
@@ -199,11 +205,14 @@ class RowReader {
 
   private readQuotedField(openingQuote: number): string {
     const { input } = this;
-    let hasEscape = false;
-    let closingQuote = input.indexOf('"', openingQuote + 1);
+    let textStart = openingQuote + 1;
+    let closingQuote = input.indexOf('"', textStart);
+    let parts: string[] | undefined;
     while (closingQuote !== -1 && input.charAt(closingQuote + 1) === '"') {
-      hasEscape = true;
-      closingQuote = input.indexOf('"', closingQuote + 2);
+      parts ??= [];
+      parts.push(input.slice(textStart, closingQuote + 1));
+      textStart = closingQuote + 2;
+      closingQuote = input.indexOf('"', textStart);
     }
     if (closingQuote === -1) throw createError(input, openingQuote, 'Unterminated quoted field');
 
@@ -212,12 +221,10 @@ class RowReader {
       throw createError(input, end, 'Unexpected character after a closing quote');
     }
     this.position = end;
-    if (!hasEscape) return this.copy(openingQuote + 1, closingQuote);
-    // `replaceAll` would return a string that refers to its parts in V8, and so to the input.
-    return input
-      .slice(openingQuote + 1, closingQuote)
-      .split('""')
-      .join('"');
+    if (!parts) return this.copy(textStart, closingQuote);
+    // Joining copies the parts, unlike `replaceAll`, which returns a string that refers to the input in V8.
+    parts.push(input.slice(textStart, closingQuote));
+    return parts.join('');
   }
 
   /** Returns the position of the next delimiter, line break, or end of the input. */
@@ -255,14 +262,14 @@ class RowReader {
     const length = end - start;
     if (length > MAX_LENGTH_IN_CHUNK) return copyText(this.input, start, end);
     if (end > this.chunkEnd) {
-      // The rest of the last chunk was no field, and neither may be that of this one, so it is at most twice as long.
-      const chunkLength = Math.min(Math.max(length, this.usedLength * 2), MAX_CHUNK_LENGTH);
+      // Fields may use as little of this chunk as of the last one, whose rest was copied for nothing.
+      const chunkLength = Math.min(Math.max(length, this.usedLength * 2, MIN_CHUNK_LENGTH), MAX_CHUNK_LENGTH);
       this.chunkStart = start;
       this.chunkEnd = start + chunkLength;
       this.chunk = copyText(this.input, start, this.chunkEnd);
       this.usedLength = 0;
     }
-    this.usedLength += length;
+    this.usedLength += length + 3;
     return this.chunk.slice(start - this.chunkStart, end - this.chunkStart);
   }
 }

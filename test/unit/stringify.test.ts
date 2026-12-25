@@ -56,6 +56,8 @@ test.each<[string, unknown, object?]>([
   ['a column without a header name', [{ a: 1 }], { columns: [{ key: 'a' }] }],
   ['a hole in the columns', [{ a: 1 }], { columns: Object.assign([], { 1: 'a' }) }],
   ['a flag that is not a boolean', [['a']], { bom: 'false' }],
+  ['columns of rows', [['a']], { columns: false }],
+  ['a header of rows', [['a']], { header: false }],
   ['an object with the tag of a date', [[{ [Symbol.toStringTag]: 'Date', toISOString: () => 'a' }]]],
 ])('rejects %s', (_, data, options) => {
   expect(() => stringify(data as string[][], options)).toThrow(TypeError);

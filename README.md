@@ -103,7 +103,8 @@ try {
   empty line, which `parse` reads as a row with one empty field or skips.
 - Without `columns`, the keys come in the order in which the records first have them. `Object.keys` lists array indices
   such as `2026` before the other keys of a record. Pass `columns` to choose another order.
-- Every record is a row, and a missing value is an empty field. Without any column, nothing is written.
+- Every record is a row, and a missing value is an empty field. Without any column, no
+  row is written.
 - Repeated header names are written as they are, but `parse` rejects them with `columns: true`.
 - Invalid options, other values, and data mixing rows and records throw `TypeError`. An output longer than the maximum
   string length of the engine throws `RangeError`.
