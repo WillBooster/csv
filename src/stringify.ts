@@ -2,7 +2,7 @@ import { assertDelimiter } from './delimiter.js';
 
 const BYTE_ORDER_MARK = '\uFEFF';
 const FORMULA_START = /^[=+\-@\t\r\n＝＋－＠]/;
-const PARTS_PER_CHUNK = 8192;
+const FIELDS_PER_CHUNK = 8192;
 const needsQuotesPatterns = new Map<string, RegExp>();
 
 /**
@@ -63,20 +63,22 @@ export function stringify(
     throw new TypeError(String.raw`The record delimiter must be \n, \r\n, or \r.`);
   }
   assertDelimiter(delimiter);
-  const format = { delimiter, needsQuotes: getNeedsQuotesPattern(delimiter), neutralizeFormulas };
+  const format = { delimiter, needsQuotes: getNeedsQuotesPattern(delimiter), neutralizeFormulas, recordDelimiter };
 
   // Joining the parts chunk by chunk frees them early and returns a string that does not refer to them.
-  const chunks: string[] = [];
-  let parts: string[] = bom ? [BYTE_ORDER_MARK] : [];
+  const chunks: string[] = bom ? [BYTE_ORDER_MARK] : [];
+  let parts: string[] = [];
+  let fieldCount = 0;
   for (const row of Array.isArray(data[0]) ? readRows(data, options) : readRecords(data, options)) {
     pushFields(parts, row, format);
-    parts.push(recordDelimiter);
-    if (parts.length >= PARTS_PER_CHUNK) {
-      chunks.push(parts.join(''));
+    fieldCount += Math.max(row.length, 1);
+    if (fieldCount >= FIELDS_PER_CHUNK) {
+      chunks.push(parts.join(delimiter), recordDelimiter);
       parts = [];
+      fieldCount = 0;
     }
   }
-  chunks.push(parts.join(''));
+  if (parts.length > 0) chunks.push(parts.join(delimiter), recordDelimiter);
   return chunks.join('');
 }
 
@@ -84,18 +86,20 @@ interface FieldFormat {
   delimiter: string;
   needsQuotes: RegExp;
   neutralizeFormulas: boolean;
+  recordDelimiter: string;
 }
 
+/** Appends the row to `parts`, whose elements are joined with the delimiter. */
 function pushFields(parts: string[], row: readonly unknown[], format: FieldFormat): void {
-  const { delimiter } = format;
+  const { delimiter, recordDelimiter } = format;
+  let first = row.length > 0 ? formatField(row[0], format) : '';
+  // Quotes keep a single empty field from being an empty line, and a leading delimiter from being a byte order mark.
+  if (first === '' && (row.length === 1 || (row.length > 1 && delimiter === BYTE_ORDER_MARK))) first = '""';
+  // No delimiter belongs between rows, so the last field of the previous row and the first one share a part.
+  if (parts.length > 0) parts[parts.length - 1] += recordDelimiter + first;
+  else parts.push(first);
   // An index loop, unlike `map`, does not skip the holes of sparse arrays.
-  for (let i = 0; i < row.length; i++) {
-    const field = formatField(row[i], format);
-    // Quotes keep a single empty field from being an empty line, and a leading delimiter from being a byte order mark.
-    const isAmbiguous = i === 0 && field === '' && (row.length === 1 || delimiter === BYTE_ORDER_MARK);
-    // One part per field is faster to join than separate parts for the delimiters.
-    parts.push(i > 0 ? delimiter + field : isAmbiguous ? '""' : field);
-  }
+  for (let i = 1; i < row.length; i++) parts.push(formatField(row[i], format));
 }
 
 function* readRows(
