@@ -3,6 +3,7 @@ import { assertDelimiter, assertFlag, assertOptions, copyArray, CR, LF, QUOTE } 
 const BYTE_ORDER_MARK = '\uFEFF';
 const FORMULA_STARTS = new Set('=+-@\t\r\n＝＋－＠');
 const FIELDS_PER_CHUNK = 8192;
+const MIN_AVERAGE_LENGTH_OF_LONG_PARTS = 64;
 const MAX_LENGTH_FOR_LOOP = 16;
 
 /**
@@ -98,8 +99,6 @@ function joinRows(
   format: FieldFormat,
   chunks: string[]
 ): string {
-  const { delimiter, recordDelimiter } = format;
-  // Joining the parts chunk by chunk frees them early and returns a string that does not refer to them.
   let parts: string[] = [];
   let fieldCount = 0;
   for (let i = headerRow ? -1 : 0; i < items.length; i++) {
@@ -107,13 +106,27 @@ function joinRows(
     pushFields(parts, row, format);
     fieldCount += Math.max(row.length, 1);
     if (fieldCount >= FIELDS_PER_CHUNK) {
-      chunks.push(parts.join(delimiter), recordDelimiter);
+      pushChunk(chunks, parts, format);
       parts = [];
       fieldCount = 0;
     }
   }
-  if (parts.length > 0) chunks.push(parts.join(delimiter), recordDelimiter);
+  if (parts.length > 0) pushChunk(chunks, parts, format);
   return chunks.join('');
+}
+
+/**
+ * Joining the parts chunk by chunk frees short ones early. Long ones are joined only once at the end, where the engine
+ * checks the length of the output first: they may be repeated references to one text that is small compared with it.
+ */
+function pushChunk(chunks: string[], parts: readonly string[], { delimiter, recordDelimiter }: FieldFormat): void {
+  let length = 0;
+  for (const part of parts) length += part.length;
+  if (length < parts.length * MIN_AVERAGE_LENGTH_OF_LONG_PARTS) {
+    chunks.push(parts.join(delimiter), recordDelimiter);
+    return;
+  }
+  for (const [i, part] of parts.entries()) chunks.push(part, i < parts.length - 1 ? delimiter : recordDelimiter);
 }
 
 /** Appends the row to `parts`, whose elements are joined with the delimiter. */
