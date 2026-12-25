@@ -106,8 +106,9 @@ try {
 - Every record is a row, and a missing value is an empty field. Without any column, no
   row is written.
 - Repeated header names are written as they are, but `parse` rejects them with `columns: true`.
-- Invalid options, other values, and data mixing rows and records throw `TypeError`. An output longer than the maximum
-  string length of the engine throws `RangeError`.
+- Invalid options, other values, and data mixing rows and records throw `TypeError`. With `columns: []`, no
+  record is checked, since none is written. An output longer than the maximum string length of the engine throws
+  `RangeError`.
 
 ### Formula injection
 

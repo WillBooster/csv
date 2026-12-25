@@ -175,11 +175,7 @@ function createRecordReader(
   // Getters of a column may change the other ones.
   const columnsOrKeys = givenColumns ? copyArray(givenColumns, assertColumn) : collectKeys(records);
   const columns = columnsOrKeys.map((column) => normalizeColumn(column));
-  if (columns.length === 0) {
-    // Nothing else reads the records then.
-    if (givenColumns) for (let i = 0; i < records.length; i++) assertRecord(records[i]);
-    return { items: [], toRow: assertRow };
-  }
+  if (columns.length === 0) return { items: [], toRow: assertRow };
 
   return {
     headerRow: header ? columns.map((column) => column.header) : undefined,

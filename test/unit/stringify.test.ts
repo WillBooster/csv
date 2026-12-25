@@ -177,7 +177,7 @@ test('getters of a column do not change which columns are written', () => {
 test.each([
   [{ id: 1 }, ['id'], 1, 'id\n1\n1\n'],
   [{ id: 1 }, undefined, 2, 'id\n1\n2\n'],
-  [{ id: 1 }, [], 1, ''],
+  [{ id: 1 }, [], 0, ''],
   [{}, undefined, 1, ''],
 ])('records like %j are not read more often than needed with the columns %j', (record, columns, expectedCount, csv) => {
   let readCount = 0;
