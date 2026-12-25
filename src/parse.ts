@@ -207,8 +207,10 @@ class RowReader {
       throw createError(this.input, this.nextQuote, 'Unexpected quote in an unquoted field');
     }
     this.position = end;
-    const isPadded = this.trim && this.input.charAt(end - 1).trim() === '';
-    return this.copy(start, isPadded ? start + this.input.slice(start, end).trimEnd().length : end);
+    if (!this.trim) return this.copy(start, end);
+    // The result refers to the whitespace too, which is no more than even the shortest chunk may hold for nothing.
+    if (end - start <= MIN_CHUNK_LENGTH) return this.copy(start, end).trimEnd();
+    return this.copy(start, start + this.input.slice(start, end).trimEnd().length);
   }
 
   private readQuotedField(openingQuote: number): string {
