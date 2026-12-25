@@ -103,8 +103,10 @@ function joinRows(
   let fieldCount = 0;
   for (let i = headerRow ? -1 : 0; i < items.length; i++) {
     const row = headerRow && i < 0 ? headerRow : toRow(items[i]);
-    pushFields(parts, row, format);
-    fieldCount += Math.max(row.length, 1);
+    // Getters of the row may change its length.
+    const width = row.length;
+    pushFields(parts, row, width, format);
+    fieldCount += Math.max(width, 1);
     if (fieldCount >= FIELDS_PER_CHUNK) {
       pushChunk(chunks, parts, format);
       parts = [];
@@ -134,16 +136,16 @@ function pushChunk(chunks: string[], parts: readonly string[], { delimiter, reco
 }
 
 /** Appends the row to `parts`, whose elements are joined with the delimiter. */
-function pushFields(parts: string[], row: readonly unknown[], format: FieldFormat): void {
+function pushFields(parts: string[], row: readonly unknown[], width: number, format: FieldFormat): void {
   const { delimiter, recordDelimiter } = format;
-  let first = row.length > 0 ? formatField(row[0], format) : '';
+  let first = width > 0 ? formatField(row[0], format) : '';
   // Quotes keep a single empty field from being an empty line, and a leading delimiter from being a byte order mark.
-  if (first === '' && (row.length === 1 || (row.length > 1 && delimiter === BYTE_ORDER_MARK))) first = '""';
+  if (first === '' && (width === 1 || (width > 1 && delimiter === BYTE_ORDER_MARK))) first = '""';
   // No delimiter belongs between rows, so the last field of the previous row and the first one share a part.
   if (parts.length > 0) parts[parts.length - 1] += recordDelimiter + first;
   else parts.push(first);
   // An index loop, unlike `map`, does not skip the holes of sparse arrays.
-  for (let i = 1; i < row.length; i++) parts.push(formatField(row[i], format));
+  for (let i = 1; i < width; i++) parts.push(formatField(row[i], format));
 }
 
 function createRowReader(

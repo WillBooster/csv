@@ -29,6 +29,14 @@ test('distinguishes a row with one empty field from an empty line', () => {
   expect(stringify([[''], [undefined], []])).toBe('""\n""\n\n');
 });
 
+test('writes the width that a row had before its getters ran', () => {
+  const growing = ['a', 'b'];
+  Object.defineProperty(growing, 0, { get: () => (growing.push('c'), 'a') });
+  const shrinking = ['a', 'b'];
+  Object.defineProperty(shrinking, 0, { get: () => ((shrinking.length = 1), 'a') });
+  expect(stringify([growing, shrinking])).toBe('a,b\na,\n');
+});
+
 test('writes the holes of sparse arrays as empty fields', () => {
   // oxlint-disable-next-line unicorn/no-new-array -- This makes a hole.
   expect(stringify([new Array<string>(1), Object.assign([], { 0: 'a', 2: 'b' })])).toBe('""\na,,b\n');
