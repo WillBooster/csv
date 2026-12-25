@@ -1,6 +1,7 @@
-import { assertDelimiter, assertFlag, assertOptions, copyArray } from './options.js';
+import { assertDelimiter, assertFlag, assertOptions, copyArray, CR, LF, QUOTE } from './options.js';
 
 const BYTE_ORDER_MARK = '\uFEFF';
+const SPACE = 0x20;
 const MIN_CHUNK_LENGTH = 64;
 const MAX_CHUNK_LENGTH = 8192;
 const MAX_LENGTH_IN_CHUNK = 128;
@@ -141,9 +142,13 @@ function assertUniqueNames(names: readonly string[], createNameError: (message: 
   }
 }
 
+// oxlint-disable unicorn/prefer-code-point -- A delimiter may be half of a surrogate pair.
+
 /**
  * Reads rows by jumping to the next special character. Each `next*` property caches the first occurrence at or after
  * the last position it was requested for, so that every search covers the input only once.
+ *
+ * Compares code units, since engines are slow to create one-character strings outside Latin-1 (e.g., Japanese).
  */
 class RowReader {
   /** Unused, but V8 discards the optimized code when garbage collection removes the last instance and its hidden class. */
@@ -158,6 +163,7 @@ class RowReader {
 
   private readonly input: string;
   private readonly delimiter: string;
+  private readonly delimiterCode: number;
   private readonly trim: boolean;
   private nextDelimiter = -1;
   private nextQuote = -1;
@@ -174,6 +180,7 @@ class RowReader {
     assertDelimiter(delimiter);
     this.input = input;
     this.delimiter = delimiter;
+    this.delimiterCode = delimiter.charCodeAt(0);
     this.trim = trim;
     this.position = input.startsWith(BYTE_ORDER_MARK) ? 1 : 0;
   }
@@ -187,11 +194,11 @@ class RowReader {
     do {
       position++;
       if (trim) position = this.skipWhitespace(position);
-      isQuoted = input.charAt(position) === '"';
+      isQuoted = input.charCodeAt(position) === QUOTE;
       this.isDiscarded = count >= this.maxFieldCount;
       fields[count++] = isQuoted ? this.readQuotedField(position) : this.readUnquotedField(position);
       position = this.position;
-    } while (input.charAt(position) === this.delimiter);
+    } while (input.charCodeAt(position) === this.delimiterCode);
 
     this.isEmptyLine = count === 1 && !isQuoted && fields[0] === '';
     this.position += input.startsWith('\r\n', position) ? 2 : 1;
@@ -200,11 +207,11 @@ class RowReader {
 
   private readUnquotedField(start: number): string {
     // Rows often have many fields without any or with one character, for which the searches below would be slow.
-    if (this.isFieldEnd(this.input.charAt(start))) {
+    if (this.isFieldEnd(this.input.charCodeAt(start))) {
       this.position = start;
       return '';
     }
-    if (this.isFieldEnd(this.input.charAt(start + 1))) {
+    if (this.isFieldEnd(this.input.charCodeAt(start + 1))) {
       this.position = start + 1;
       return this.input.charAt(start);
     }
@@ -225,21 +232,21 @@ class RowReader {
     const { input } = this;
     let escapeCount = 0;
     let closingQuote = input.indexOf('"', openingQuote + 1);
-    while (closingQuote !== -1 && input.charAt(closingQuote + 1) === '"') {
+    while (closingQuote !== -1 && input.charCodeAt(closingQuote + 1) === QUOTE) {
       escapeCount++;
       closingQuote = input.indexOf('"', closingQuote + 2);
     }
     if (closingQuote === -1) throw createError(input, openingQuote, 'Unterminated quoted field');
 
     const end = this.trim ? this.skipWhitespace(closingQuote + 1) : closingQuote + 1;
-    if (end < input.length && !this.isFieldEnd(input.charAt(end))) {
+    if (end < input.length && !this.isFieldEnd(input.charCodeAt(end))) {
       throw createError(input, end, 'Unexpected character after a closing quote');
     }
     this.position = end;
     if (this.isDiscarded) return '';
     if (escapeCount === 0) return this.copy(openingQuote + 1, closingQuote);
     // Engines may return the only part that is not empty as it is.
-    if (escapeCount === 1 && input.charAt(closingQuote - 1) === '"')
+    if (escapeCount === 1 && input.charCodeAt(closingQuote - 1) === QUOTE)
       return this.copy(openingQuote + 1, closingQuote - 1);
     return this.unescape(openingQuote + 1, closingQuote);
   }
@@ -272,19 +279,19 @@ class RowReader {
   }
 
   private skipWhitespace(start: number): number {
-    const { delimiter, input } = this;
+    const { delimiterCode, input } = this;
     let position = start;
     for (; position < input.length; position++) {
-      const character = input.charAt(position);
+      const code = input.charCodeAt(position);
       // Calling `trim` for each space would be slow.
-      if (character === ' ' && delimiter !== ' ') continue;
-      if (this.isFieldEnd(character) || character.trim() !== '') break;
+      if (code === SPACE && delimiterCode !== SPACE) continue;
+      if (this.isFieldEnd(code) || input.charAt(position).trim() !== '') break;
     }
     return position;
   }
 
-  private isFieldEnd(character: string): boolean {
-    return character === this.delimiter || character === '\n' || character === '\r';
+  private isFieldEnd(code: number): boolean {
+    return code === this.delimiterCode || code === LF || code === CR;
   }
 
   /**
@@ -293,11 +300,11 @@ class RowReader {
    */
   private copy(start: number, end: number): string {
     const length = end - start;
-    if (length > MAX_LENGTH_IN_CHUNK) {
-      this.endChunk();
-      return copyText(this.input, start, end);
-    }
     if (end > this.chunkEnd) {
+      if (length > MAX_LENGTH_IN_CHUNK) {
+        this.endChunk();
+        return copyText(this.input, start, end);
+      }
       // Fields may use as little of this chunk as of the last one, whose rest was copied for nothing.
       const chunkLength = Math.min(Math.max(length, this.usedLength * 2, MIN_CHUNK_LENGTH), MAX_CHUNK_LENGTH);
       this.chunkStart = start;
@@ -317,6 +324,8 @@ class RowReader {
     this.usedLength = Math.floor(this.usedLength / 2);
   }
 }
+
+// oxlint-enable unicorn/prefer-code-point
 
 function copyText(text: string, start: number, end: number): string {
   // Joining two strings copies them, whereas `+` may only refer to them.

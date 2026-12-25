@@ -1,3 +1,7 @@
+export const QUOTE = 0x22;
+export const LF = 0x0a;
+export const CR = 0x0d;
+
 /** Rejects delimiters that would make the output or the input ambiguous. */
 export function assertDelimiter(delimiter: string): void {
   if (typeof delimiter !== 'string' || delimiter.length !== 1 || /["\r\n]/.test(delimiter)) {

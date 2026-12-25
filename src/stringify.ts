@@ -1,9 +1,6 @@
-import { assertDelimiter, assertFlag, assertOptions, copyArray } from './options.js';
+import { assertDelimiter, assertFlag, assertOptions, copyArray, CR, LF, QUOTE } from './options.js';
 
 const BYTE_ORDER_MARK = '\uFEFF';
-const QUOTE = 0x22;
-const LF = 0x0a;
-const CR = 0x0d;
 const FORMULA_STARTS = new Set('=+-@\t\r\n＝＋－＠');
 const FIELDS_PER_CHUNK = 8192;
 const MAX_LENGTH_FOR_LOOP = 16;
