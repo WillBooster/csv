@@ -21,6 +21,7 @@ This package maintains only what WillBooster uses:
 - Parsing follows [RFC 4180](https://www.rfc-editor.org/rfc/rfc4180), accepts CRLF, LF, and CR as row ends (even mixed),
   and takes time linear in the input size.
 - Malformed input throws an error with its position. The parser never guesses what a misplaced quote means.
+- Parsed fields do not keep the input in memory, so you can keep a few fields of a large file.
 - There are no runtime dependencies.
 
 Streaming, asynchronous APIs, type casting, character encodings, delimiter detection, and quote characters other than
@@ -81,24 +82,34 @@ try {
 
 `data` is an array of rows, written as they are, or an array of records.
 
-| Option               | Default  | Description                                                                                                                                        |
-| -------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `columns`            | all keys | Records only: the columns to write in this order, as keys or `{ key, header }`. By default, every key found in any record, in order of appearance. |
-| `header`             | `true`   | Records only: whether to write the header row.                                                                                                     |
-| `delimiter`          | `','`    | One character (UTF-16 code unit) other than `"`, CR, and LF.                                                                                       |
-| `recordDelimiter`    | `'\n'`   | `'\n'`, `'\r\n'`, or `'\r'`, written after every row including the last one.                                                                       |
-| `bom`                | `false`  | Starts the output with a byte order mark, which Excel needs to read UTF-8.                                                                         |
-| `neutralizeFormulas` | `false`  | Prefixes `'` to strings that spreadsheets may evaluate. See [Formula injection](#formula-injection).                                               |
+| Option               | Default  | Description                                                                                                                                               |
+| -------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `columns`            | all keys | Records only: the columns to write in this order, as keys or `{ key, header }`. By default, every key found in any record, in the order of `Object.keys`. |
+| `header`             | `true`   | Records only: whether to write the header row.                                                                                                            |
+| `delimiter`          | `','`    | One character (UTF-16 code unit) other than `"`, CR, and LF.                                                                                              |
+| `recordDelimiter`    | `'\n'`   | `'\n'`, `'\r\n'`, or `'\r'`, written after every row including the last one.                                                                              |
+| `bom`                | `false`  | Starts the output with a byte order mark, which Excel needs to read UTF-8.                                                                                |
+| `neutralizeFormulas` | `false`  | Prefixes `'` to strings that spreadsheets may evaluate. See [Formula injection](#formula-injection).                                                      |
 
-| Value                         | Field                                                  |
-| ----------------------------- | ------------------------------------------------------ |
-| `undefined`, `null`           | Empty                                                  |
-| `number`, `bigint`, `boolean` | What `String` returns, such as `-1`, `NaN`, and `true` |
-| `Date`                        | What `toISOString` returns; an invalid date throws     |
-| Other objects, functions      | Throws `TypeError`                                     |
+| Value                         | Field                                                             |
+| ----------------------------- | ----------------------------------------------------------------- |
+| `undefined`, `null`           | Empty                                                             |
+| `number`, `bigint`, `boolean` | What `String` returns, such as `-1`, `NaN`, and `true`            |
+| `Date`                        | What `Date.prototype.toISOString` returns; an invalid date throws |
+| Other objects, functions      | Throws `TypeError`                                                |
 
-Fields containing a quote, the delimiter, CR, or LF are quoted, whatever `recordDelimiter` is. A row with a single empty
-field is written as `""` to tell it from an empty line.
+- Fields containing a quote, the delimiter, CR, or LF are quoted, whatever `recordDelimiter` is.
+- A row with a single empty field is written as `""` to tell it from an empty line. A row without fields (`[]`) is an
+  empty line. `parse` skips it with `skipEmptyLines` and otherwise reads it as a row with one empty field, which among
+  wider rows is an error without `relaxColumnCount`.
+- Without `columns`, the keys come in the order in which the records first have them. `Object.keys` lists array indices
+  such as `2026` before the other keys of a record. Pass `columns` to choose another order.
+- Every record is a row, and a missing value is an empty field. Without any column, no
+  row is written.
+- Repeated header names are written as they are, but `parse` rejects them with `columns: true`.
+- Invalid options, other values, and data mixing rows and records throw `TypeError`. With `columns: []`, data
+  whose first item is a row throws too, but nothing else in the data is checked. An output longer than the maximum
+  string length of the engine throws `RangeError`.
 
 ### Formula injection
 

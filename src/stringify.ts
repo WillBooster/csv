@@ -1,8 +1,10 @@
-import { assertDelimiter } from './delimiter.js';
+import { assertDelimiter, assertFlag, assertOptions, copyArray, CR, isObject, LF, QUOTE } from './options.js';
 
-const FORMULA_START = /^[=+\-@\t\r\n＝＋－＠]/;
-/** Covers every line break, whatever the record delimiter is, and a field that would be read as a byte order mark. */
-const NEEDS_QUOTES = /["\r\n]|^\uFEFF/;
+const BYTE_ORDER_MARK = '\uFEFF';
+const FORMULA_STARTS = new Set('=+-@\t\r\n＝＋－＠');
+const FIELDS_PER_CHUNK = 8192;
+const MIN_LENGTH_OF_LONG_PART = 128;
+const MAX_LENGTH_FOR_LOOP = 16;
 
 /**
  * A value that can be written as a field. `undefined` and `null` become empty fields, numbers, bigints, and booleans
@@ -39,6 +41,10 @@ interface RecordOptions {
 /**
  * Writes rows as they are, or records as the `columns` in that order below a header row. Without `columns`, every key
  * found in the records becomes a column, in order of first appearance.
+ *
+ * @throws {TypeError} if an option is invalid, rows and records are mixed, or a value is not a {@link CsvValue}.
+ *   An empty `columns` array writes no row and leaves the records unchecked.
+ * @throws {RangeError} if a date is invalid or the output exceeds the maximum string length of the engine.
  */
 export function stringify(rows: readonly (readonly CsvValue[])[], options?: StringifyOptions): string;
 export function stringify<T extends Readonly<Record<keyof T, CsvValue>>>(
@@ -53,73 +59,210 @@ export function stringify(
   data: readonly (readonly CsvValue[])[] | readonly object[],
   options: StringifyOptions & RecordOptions & { columns?: readonly CsvColumn[] } = {}
 ): string {
-  const { bom = false, delimiter = ',', neutralizeFormulas = false, recordDelimiter = '\n' } = options;
-  assertDelimiter(delimiter);
-
-  let output = bom ? '\uFEFF' : '';
-  for (const row of isRows(data) ? toRows(data, options) : recordsToRows(data as readonly RecordLike[], options)) {
-    const fields = row.map((value) => formatField(value, delimiter, neutralizeFormulas));
-    // An unquoted empty field alone would be an empty line, which readers may skip.
-    output += (fields.length === 1 && fields[0] === '' ? '""' : fields.join(delimiter)) + recordDelimiter;
+  assertOptions(options);
+  const { bom = false, columns, delimiter = ',', header, neutralizeFormulas = false, recordDelimiter = '\n' } = options;
+  if (!Array.isArray(data)) throw new TypeError('The data must be an array.');
+  assertFlag('bom', bom);
+  if (header !== undefined) assertFlag('header', header);
+  assertFlag('neutralizeFormulas', neutralizeFormulas);
+  if (!['\n', '\r\n', '\r'].includes(recordDelimiter)) {
+    throw new TypeError(String.raw`The record delimiter must be \n, \r\n, or \r.`);
   }
-  return output;
+  assertDelimiter(delimiter);
+  const format = { delimiter, neutralizeFormulas, recordDelimiter };
+
+  const { headerRow, items, toRow } = Array.isArray(data[0])
+    ? createRowReader(data, columns, header)
+    : createRecordReader(data, columns, header);
+  return joinRows(headerRow, items, toRow, format, bom ? [BYTE_ORDER_MARK] : []);
 }
 
-type RecordLike = Readonly<Record<string, CsvValue>>;
-
-function isRows(data: readonly unknown[]): data is readonly (readonly CsvValue[])[] {
-  return Array.isArray(data[0]);
+interface FieldFormat {
+  delimiter: string;
+  neutralizeFormulas: boolean;
+  recordDelimiter: string;
 }
 
-function toRows(
-  rows: readonly (readonly CsvValue[])[],
-  options: RecordOptions & { columns?: readonly CsvColumn[] }
-): readonly (readonly CsvValue[])[] {
-  if (options.columns || options.header) {
+interface RowSource {
+  headerRow?: readonly string[];
+  items: readonly unknown[];
+  toRow: (item: unknown) => readonly unknown[];
+}
+
+/**
+ * Neither a class nor a generator, although either would be simpler: V8 discards the optimized code of a class when
+ * garbage collection removes its last instance, and generators slow down calls with few rows.
+ */
+function joinRows(
+  headerRow: readonly string[] | undefined,
+  items: readonly unknown[],
+  toRow: (item: unknown) => readonly unknown[],
+  format: FieldFormat,
+  chunks: string[]
+): string {
+  let parts: string[] = [];
+  let fieldCount = 0;
+  for (let i = headerRow ? -1 : 0; i < items.length; i++) {
+    const row = headerRow && i < 0 ? headerRow : toRow(items[i]);
+    const width = row.length;
+    pushFields(parts, row, width, format);
+    fieldCount += Math.max(width, 1);
+    if (fieldCount >= FIELDS_PER_CHUNK) {
+      pushChunk(chunks, parts, format);
+      parts = [];
+      fieldCount = 0;
+    }
+  }
+  if (parts.length > 0) pushChunk(chunks, parts, format);
+  return chunks.join('');
+}
+
+/**
+ * Joining the short parts chunk by chunk frees them early. Long ones are joined only once at the end, where the engine
+ * checks the length of the output first: they may be repeated references to one text that is small compared with it.
+ */
+function pushChunk(chunks: string[], parts: readonly string[], { delimiter, recordDelimiter }: FieldFormat): void {
+  let shortPartsStart = 0;
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i] as string;
+    if (part.length < MIN_LENGTH_OF_LONG_PART) continue;
+    if (shortPartsStart < i) chunks.push(parts.slice(shortPartsStart, i).join(delimiter), delimiter);
+    chunks.push(part, i < parts.length - 1 ? delimiter : recordDelimiter);
+    shortPartsStart = i + 1;
+  }
+  if (shortPartsStart === parts.length) return;
+  const shortParts = shortPartsStart === 0 ? parts : parts.slice(shortPartsStart);
+  chunks.push(shortParts.join(delimiter), recordDelimiter);
+}
+
+/** Appends the row to `parts`, whose elements are joined with the delimiter. */
+function pushFields(parts: string[], row: readonly unknown[], width: number, format: FieldFormat): void {
+  const { delimiter, recordDelimiter } = format;
+  let first = width > 0 ? formatField(row[0], format) : '';
+  // Quotes keep a single empty field from being an empty line, and a leading delimiter from being a byte order mark.
+  if (first === '' && (width === 1 || (width > 1 && delimiter === BYTE_ORDER_MARK))) first = '""';
+  // No delimiter belongs between rows, so the last field of the previous row and the first one share a part.
+  if (parts.length > 0) parts[parts.length - 1] += recordDelimiter + first;
+  else parts.push(first);
+  for (let i = 1; i < width; i++) parts.push(formatField(row[i], format));
+}
+
+function createRowReader(
+  rows: readonly unknown[],
+  columns: readonly CsvColumn[] | undefined,
+  header: boolean | undefined
+): RowSource {
+  if (columns !== undefined || header !== undefined) {
     throw new TypeError('`columns` and `header` apply only to records. Pass the header as the first row instead.');
   }
-  return rows;
+  return { items: rows, toRow: assertRow };
 }
 
-function* recordsToRows(
-  records: readonly RecordLike[],
-  options: RecordOptions & { columns?: readonly CsvColumn[] }
-): Generator<readonly CsvValue[]> {
-  const columns = (options.columns ?? collectKeys(records)).map((column) =>
-    typeof column === 'string' ? { key: column, header: column } : column
-  );
-  if (columns.length === 0) return;
+function assertRow(row: unknown): readonly unknown[] {
+  if (!Array.isArray(row)) throw new TypeError('Every row must be an array, since the first one is.');
+  return row;
+}
 
-  if (options.header ?? true) yield columns.map(({ header }) => header);
-  for (const record of records) {
-    yield columns.map(({ key }) => readValue(record, key));
+function createRecordReader(
+  records: readonly unknown[],
+  givenColumns: readonly CsvColumn[] | undefined,
+  header = true
+): RowSource {
+  if (givenColumns !== undefined && !Array.isArray(givenColumns)) {
+    throw new TypeError('`columns` must be an array.');
   }
+  const columnsOrKeys = givenColumns ? copyArray(givenColumns, assertColumn) : collectKeys(records);
+  const columns = columnsOrKeys.map((column) => normalizeColumn(column));
+  if (columns.length === 0) return { items: [], toRow: assertRow };
+
+  return {
+    headerRow: header ? columns.map((column) => column.header) : undefined,
+    items: records,
+    // Reads getters of class instances, but not what every object inherits (e.g., `constructor`).
+    toRow: (item) => {
+      const record = assertRecord(item);
+      return columns.map(({ key, isInherited }) =>
+        isInherited && !Object.hasOwn(record, key) ? undefined : record[key]
+      );
+    },
+  };
 }
 
-function collectKeys(records: readonly RecordLike[]): string[] {
+interface NormalizedColumn {
+  key: string;
+  header: string;
+  isInherited: boolean;
+}
+
+function normalizeColumn(column: CsvColumn): NormalizedColumn {
+  const { key, header } = typeof column === 'string' ? { key: column, header: column } : column;
+  if (typeof key !== 'string' || typeof header !== 'string') throw createColumnError();
+  return { key, header, isInherited: key in Object.prototype };
+}
+
+function assertColumn(column: CsvColumn | undefined): CsvColumn {
+  if (typeof column !== 'string' && !isObject(column)) throw createColumnError();
+  return column;
+}
+
+function createColumnError(): TypeError {
+  return new TypeError('A column must be a key or have a string `key` and a string `header`.');
+}
+
+function assertRecord(record: unknown): Record<string, unknown> {
+  if (!isObject(record) || Array.isArray(record)) {
+    throw new TypeError('Every record must be an object other than an array, since the first element is not an array.');
+  }
+  return record as Record<string, unknown>;
+}
+
+function collectKeys(records: readonly unknown[]): string[] {
   const keys = new Set<string>();
-  for (const record of records) {
-    for (const key of Object.keys(record)) keys.add(key);
+  for (let i = 0; i < records.length; i++) {
+    for (const key of Object.keys(assertRecord(records[i]))) keys.add(key);
   }
   return [...keys];
 }
 
-function readValue(record: RecordLike, key: string): CsvValue {
-  // Reads getters of class instances, but not what every object inherits (e.g., `constructor`).
-  return key in Object.prototype && !Object.hasOwn(record, key) ? undefined : record[key];
+function formatField(value: unknown, format: FieldFormat): string {
+  let text = typeof value === 'string' ? value : toText(value);
+  if (format.neutralizeFormulas && typeof value === 'string' && FORMULA_STARTS.has(text.charAt(0))) text = `'${text}`;
+  return needsQuotes(text, format.delimiter) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 
-function formatField(value: CsvValue, delimiter: string, neutralizeFormulas: boolean): string {
-  let text = toText(value);
-  if (neutralizeFormulas && typeof value === 'string' && FORMULA_START.test(text)) text = `'${text}`;
-  return text.includes(delimiter) || NEEDS_QUOTES.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
-}
-
-function toText(value: CsvValue): string {
-  if (value === undefined || value === null) return '';
-  if (value instanceof Date) return value.toISOString();
-  if (typeof value === 'object' || typeof value === 'function' || typeof value === 'symbol') {
-    throw new TypeError(`Cannot write a value of type ${typeof value} as a CSV field.`);
+/**
+ * Regular expressions would be simpler, but engines keep the last text that matched in memory (`RegExp.input`) and
+ * replace the captures of the caller (e.g., `RegExp.$1`).
+ */
+function needsQuotes(text: string, delimiter: string): boolean {
+  if (text.startsWith(BYTE_ORDER_MARK)) return true;
+  if (text.length > MAX_LENGTH_FOR_LOOP) {
+    return text.includes('"') || text.includes(delimiter) || text.includes('\n') || text.includes('\r');
   }
-  return String(value);
+  // oxlint-disable unicorn/prefer-code-point -- A delimiter may be half of a surrogate pair.
+  const delimiterCode = delimiter.charCodeAt(0);
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code === QUOTE || code === delimiterCode || code === LF || code === CR) return true;
+  }
+  // oxlint-enable unicorn/prefer-code-point
+  return false;
+}
+
+function toText(value: unknown): string {
+  if (typeof value === 'number' || typeof value === 'bigint' || typeof value === 'boolean') return String(value);
+  if (value === undefined || value === null) return '';
+  if (isDate(value)) return Date.prototype.toISOString.call(value);
+  throw new TypeError(`Cannot write a value of type ${typeof value} as a CSV field.`);
+}
+
+function isDate(value: unknown): value is Date {
+  // `instanceof` rejects dates of other realms, such as frames and `node:vm` contexts, and any object can have the tag
+  // `Date`, but this method throws unless it is called on a date.
+  try {
+    Date.prototype.getTime.call(value);
+    return true;
+  } catch {
+    return false;
+  }
 }
