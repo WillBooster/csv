@@ -341,10 +341,23 @@ class RowReader {
     const text = this.input.slice(start, maxEnd);
     // The last field may be quoted and contain delimiters and line breaks.
     const lastQuote = this.nextQuote < maxEnd ? text.lastIndexOf('"') : -1;
-    const isOpeningQuote = lastQuote > 0 && this.isFieldEnd(text.charCodeAt(lastQuote - 1));
-    const end =
-      start + (isOpeningQuote ? lastQuote : Math.max(text.lastIndexOf(this.delimiter), text.lastIndexOf('\n')));
+    const end = start + (this.isOpeningQuote(text, lastQuote) ? lastQuote : this.findLastFieldEnd(text, maxEnd));
     return end < minEnd ? maxEnd : end;
+  }
+
+  private isOpeningQuote(text: string, quote: number): boolean {
+    let position = quote - 1;
+    if (this.trim) {
+      while (position > 0 && !this.isFieldEnd(text.charCodeAt(position)) && text.charAt(position).trim() === '') {
+        position--;
+      }
+    }
+    return position >= 0 && this.isFieldEnd(text.charCodeAt(position));
+  }
+
+  private findLastFieldEnd(text: string, maxEnd: number): number {
+    const lastCr = this.nextCr < maxEnd ? text.lastIndexOf('\r') : -1;
+    return Math.max(text.lastIndexOf(this.delimiter), text.lastIndexOf('\n'), lastCr);
   }
 
   /** Ends the chunk before a field that is copied alone, and the next one before such a field too if rows are alike. */
