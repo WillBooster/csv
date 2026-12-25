@@ -174,11 +174,21 @@ test('getters of a column do not change which columns are written', () => {
   expect(stringify([{ id: 1, name: 'a', note: 'b' }], { columns })).toBe('ID,name\n1,a\n');
 });
 
-test('each given record is read once', () => {
+test.each([
+  [{ id: 1 }, ['id'], 1, 'id\n1\n1\n'],
+  [{ id: 1 }, undefined, 2, 'id\n1\n2\n'],
+  [{ id: 1 }, [], 1, ''],
+  [{}, undefined, 1, ''],
+])('records like %j are not read more often than needed with the columns %j', (record, columns, expectedCount, csv) => {
   let readCount = 0;
-  const records = Object.defineProperty([{ id: 1 }], 1, { get: () => ({ id: ++readCount }) });
-  expect(stringify(records, { columns: ['id'] })).toBe('id\n1\n1\n');
-  expect(readCount).toBe(1);
+  const records = Object.defineProperty([record], 1, {
+    get: () => {
+      readCount++;
+      return 'id' in record ? { id: readCount } : {};
+    },
+  });
+  expect(stringify(records, { columns } as object)).toBe(csv);
+  expect(readCount).toBe(expectedCount);
 });
 
 test('records that getters append are written', () => {
