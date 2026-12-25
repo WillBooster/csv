@@ -1,7 +1,7 @@
 import { assertDelimiter, assertFlags } from './options.js';
 
 const BYTE_ORDER_MARK = '\uFEFF';
-const MIN_CHUNK_LENGTH = 256;
+const MIN_CHUNK_LENGTH = 64;
 const MAX_CHUNK_LENGTH = 8192;
 const MAX_LENGTH_IN_CHUNK = 1024;
 const MAX_NAME_LENGTH_IN_MESSAGE = 100;
@@ -222,6 +222,8 @@ class RowReader {
     }
     this.position = end;
     if (!parts) return this.copy(textStart, closingQuote);
+    // Engines may return the only part that is not empty as it is.
+    if (parts.length === 1 && textStart === closingQuote) return this.copy(openingQuote + 1, closingQuote - 1);
     // Joining copies the parts, unlike `replaceAll`, which returns a string that refers to the input in V8.
     parts.push(input.slice(textStart, closingQuote));
     return parts.join('');
@@ -260,7 +262,14 @@ class RowReader {
    */
   private copy(start: number, end: number): string {
     const length = end - start;
-    if (length > MAX_LENGTH_IN_CHUNK) return copyText(this.input, start, end);
+    if (length > MAX_LENGTH_IN_CHUNK) {
+      if (this.chunkEnd > 0) {
+        // Ends the chunk and makes the next one end before such a field too, if the rows are alike.
+        this.chunkEnd = 0;
+        this.usedLength /= 2;
+      }
+      return copyText(this.input, start, end);
+    }
     if (end > this.chunkEnd) {
       // Fields may use as little of this chunk as of the last one, whose rest was copied for nothing.
       const chunkLength = Math.min(Math.max(length, this.usedLength * 2, MIN_CHUNK_LENGTH), MAX_CHUNK_LENGTH);

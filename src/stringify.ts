@@ -1,9 +1,12 @@
 import { assertDelimiter, assertFlags } from './options.js';
 
 const BYTE_ORDER_MARK = '\uFEFF';
-const FORMULA_START = /^[=+\-@\t\r\n＝＋－＠]/;
+const QUOTE = 0x22;
+const LF = 0x0a;
+const CR = 0x0d;
+const FORMULA_STARTS = new Set('=+-@\t\r\n＝＋－＠');
 const FIELDS_PER_CHUNK = 8192;
-const needsQuotesPatterns = new Map<string, RegExp>();
+const MAX_LENGTH_FOR_LOOP = 16;
 
 /**
  * A value that can be written as a field. `undefined` and `null` become empty fields, numbers, bigints, and booleans
@@ -64,20 +67,14 @@ export function stringify(
     throw new TypeError(String.raw`The record delimiter must be \n, \r\n, or \r.`);
   }
   assertDelimiter(delimiter);
-  const format = { delimiter, needsQuotes: getNeedsQuotesPattern(delimiter), neutralizeFormulas, recordDelimiter };
+  const format = { delimiter, neutralizeFormulas, recordDelimiter };
 
-  try {
-    const rows = Array.isArray(data[0]) ? readRows(data, options) : readRecords(data, options);
-    return joinRows(rows, format, bom ? [BYTE_ORDER_MARK] : []);
-  } finally {
-    // Engines keep the last text that matched a pattern in memory (`RegExp.input`), so replace the field with a quote.
-    format.needsQuotes.test('"');
-  }
+  const rows = Array.isArray(data[0]) ? readRows(data, options) : readRecords(data, options);
+  return joinRows(rows, format, bom ? [BYTE_ORDER_MARK] : []);
 }
 
 interface FieldFormat {
   delimiter: string;
-  needsQuotes: RegExp;
   neutralizeFormulas: boolean;
   recordDelimiter: string;
 }
@@ -173,19 +170,27 @@ function collectKeys(records: readonly object[]): string[] {
 
 function formatField(value: unknown, format: FieldFormat): string {
   let text = typeof value === 'string' ? value : toText(value);
-  if (format.neutralizeFormulas && typeof value === 'string' && FORMULA_START.test(text)) text = `'${text}`;
-  return format.needsQuotes.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+  if (format.neutralizeFormulas && typeof value === 'string' && FORMULA_STARTS.has(text.charAt(0))) text = `'${text}`;
+  return needsQuotes(text, format.delimiter) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 
-/** Matches the delimiter, quotes, every line break, and a first character that would be read as a byte order mark. */
-function getNeedsQuotesPattern(delimiter: string): RegExp {
-  let pattern = needsQuotesPatterns.get(delimiter);
-  if (!pattern) {
-    const escapedDelimiter = `\\u${(delimiter.codePointAt(0) as number).toString(16).padStart(4, '0')}`;
-    pattern = new RegExp(String.raw`["\r\n${escapedDelimiter}]|^\uFEFF`);
-    needsQuotesPatterns.set(delimiter, pattern);
+/**
+ * Regular expressions would be simpler, but engines keep the last text that matched in memory (`RegExp.input`) and
+ * replace the captures of the caller (e.g., `RegExp.$1`).
+ */
+function needsQuotes(text: string, delimiter: string): boolean {
+  if (text.startsWith(BYTE_ORDER_MARK)) return true;
+  if (text.length > MAX_LENGTH_FOR_LOOP) {
+    return text.includes('"') || text.includes(delimiter) || text.includes('\n') || text.includes('\r');
   }
-  return pattern;
+  // oxlint-disable unicorn/prefer-code-point -- A delimiter may be half of a surrogate pair.
+  const delimiterCode = delimiter.charCodeAt(0);
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code === QUOTE || code === delimiterCode || code === LF || code === CR) return true;
+  }
+  // oxlint-enable unicorn/prefer-code-point
+  return false;
 }
 
 function toText(value: unknown): string {

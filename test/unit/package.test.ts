@@ -60,6 +60,7 @@ const cases = {
   paddedField: (i) => parse(String(i).padEnd(30, 'a') + ' '.repeat(4_000_000), { trim: true }),
   longAndShortFields: (i) => 
     parse(createCsv(400, (j) => String(i).padEnd(36, '0') + ',' + String(j).padEnd(8200, 'a'))).map(([id]) => id),
+  quoteAtEnd: (i) => parse(createCsv(100_000, (j) => i + ',"a field that ends with a quote ' + j + '"""'))[50_000][1],
   escapedQuotes: (i) => parse(createCsv(1000, (j) => '"' + '""a"",'.repeat(100) + i + j + '"')),
 };
 const megabytes = {};
