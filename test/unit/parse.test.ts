@@ -164,6 +164,7 @@ test('options are read once', () => {
     },
   };
   expect(parse(' a ', options)).toEqual([['a']]);
+  expect(readCount).toBe(1);
 });
 
 test('subclasses of arrays name columns by their elements', () => {
