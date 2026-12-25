@@ -43,6 +43,7 @@ interface RecordOptions {
  * found in the records becomes a column, in order of first appearance.
  *
  * @throws {TypeError} if an option is invalid, rows and records are mixed, or a value is not a {@link CsvValue}.
+ *   An empty `columns` array writes nothing and leaves the records unchecked.
  * @throws {RangeError} if a date is invalid or the output exceeds the maximum string length of the engine.
  */
 export function stringify(rows: readonly (readonly CsvValue[])[], options?: StringifyOptions): string;
