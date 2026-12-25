@@ -104,7 +104,6 @@ function joinRows(
   let fieldCount = 0;
   for (let i = headerRow ? -1 : 0; i < items.length; i++) {
     const row = headerRow && i < 0 ? headerRow : toRow(items[i]);
-    // Getters of the row may change its length.
     const width = row.length;
     pushFields(parts, row, width, format);
     fieldCount += Math.max(width, 1);
@@ -145,7 +144,6 @@ function pushFields(parts: string[], row: readonly unknown[], width: number, for
   // No delimiter belongs between rows, so the last field of the previous row and the first one share a part.
   if (parts.length > 0) parts[parts.length - 1] += recordDelimiter + first;
   else parts.push(first);
-  // An index loop, unlike `map`, does not skip the holes of sparse arrays.
   for (let i = 1; i < width; i++) parts.push(formatField(row[i], format));
 }
 
@@ -173,7 +171,6 @@ function createRecordReader(
   if (givenColumns !== undefined && !Array.isArray(givenColumns)) {
     throw new TypeError('`columns` must be an array.');
   }
-  // Getters of a column may change the other ones.
   const columnsOrKeys = givenColumns ? copyArray(givenColumns, assertColumn) : collectKeys(records);
   const columns = columnsOrKeys.map((column) => normalizeColumn(column));
   if (columns.length === 0) return { items: [], toRow: assertRow };
@@ -255,7 +252,6 @@ function needsQuotes(text: string, delimiter: string): boolean {
 function toText(value: unknown): string {
   if (typeof value === 'number' || typeof value === 'bigint' || typeof value === 'boolean') return String(value);
   if (value === undefined || value === null) return '';
-  // Not `value.toISOString()`, which a subclass may override (e.g., to format dates for display).
   if (isDate(value)) return Date.prototype.toISOString.call(value);
   throw new TypeError(`Cannot write a value of type ${typeof value} as a CSV field.`);
 }
