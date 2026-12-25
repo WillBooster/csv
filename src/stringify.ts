@@ -3,7 +3,7 @@ import { assertDelimiter, assertFlag, assertOptions, copyArray, CR, LF, QUOTE } 
 const BYTE_ORDER_MARK = '\uFEFF';
 const FORMULA_STARTS = new Set('=+-@\t\r\n＝＋－＠');
 const FIELDS_PER_CHUNK = 8192;
-const MIN_AVERAGE_LENGTH_OF_LONG_PARTS = 64;
+const MIN_LENGTH_OF_LONG_PART = 256;
 const MAX_LENGTH_FOR_LOOP = 16;
 
 /**
@@ -116,17 +116,21 @@ function joinRows(
 }
 
 /**
- * Joining the parts chunk by chunk frees short ones early. Long ones are joined only once at the end, where the engine
+ * Joining the short parts chunk by chunk frees them early. Long ones are joined only once at the end, where the engine
  * checks the length of the output first: they may be repeated references to one text that is small compared with it.
  */
 function pushChunk(chunks: string[], parts: readonly string[], { delimiter, recordDelimiter }: FieldFormat): void {
-  let length = 0;
-  for (const part of parts) length += part.length;
-  if (length < parts.length * MIN_AVERAGE_LENGTH_OF_LONG_PARTS) {
-    chunks.push(parts.join(delimiter), recordDelimiter);
-    return;
+  let shortPartsStart = 0;
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i] as string;
+    if (part.length < MIN_LENGTH_OF_LONG_PART) continue;
+    if (shortPartsStart < i) chunks.push(parts.slice(shortPartsStart, i).join(delimiter), delimiter);
+    chunks.push(part, i < parts.length - 1 ? delimiter : recordDelimiter);
+    shortPartsStart = i + 1;
   }
-  for (const [i, part] of parts.entries()) chunks.push(part, i < parts.length - 1 ? delimiter : recordDelimiter);
+  if (shortPartsStart === parts.length) return;
+  const shortParts = shortPartsStart === 0 ? parts : parts.slice(shortPartsStart);
+  chunks.push(shortParts.join(delimiter), recordDelimiter);
 }
 
 /** Appends the row to `parts`, whose elements are joined with the delimiter. */
