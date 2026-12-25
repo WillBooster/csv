@@ -1,4 +1,4 @@
-import { assertDelimiter, assertFlag, assertOptions } from './options.js';
+import { assertDelimiter, assertFlag, assertOptions, copyArray } from './options.js';
 
 const BYTE_ORDER_MARK = '\uFEFF';
 const MIN_CHUNK_LENGTH = 64;
@@ -60,11 +60,12 @@ export function parse(
 ): string[][] | Partial<Record<string, string>>[] {
   if (typeof input !== 'string') throw new TypeError('The input must be a string.');
   assertOptions(options);
-  const { columns = false, relaxColumnCount = false, skipEmptyLines = false, trim = false } = options;
+  const { columns: givenColumns = false, relaxColumnCount = false, skipEmptyLines = false, trim = false } = options;
   assertFlag('relaxColumnCount', relaxColumnCount);
   assertFlag('skipEmptyLines', skipEmptyLines);
   assertFlag('trim', trim);
-  assertColumns(columns);
+  assertColumns(givenColumns);
+  const columns = Array.isArray(givenColumns) ? copyArray(givenColumns) : givenColumns;
   let expectedCount = Array.isArray(columns) ? columns.length : undefined;
   let toRecord = Array.isArray(columns) ? createRecordFactory(columns, (message) => new TypeError(message)) : undefined;
 
@@ -129,9 +130,7 @@ function isAssignable(name: string): boolean {
 
 function assertUniqueNames(names: readonly string[], createNameError: (message: string) => Error): void {
   const seen = new Set<string>();
-  // Reading by index checks what the records read, even if the array has an iterator of its own.
-  for (let i = 0; i < names.length; i++) {
-    const name: unknown = names[i];
+  for (const name of names) {
     if (typeof name !== 'string') throw createNameError('A column name must be a string');
     if (seen.has(name)) {
       const shownName =

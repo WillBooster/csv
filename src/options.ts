@@ -16,3 +16,10 @@ export function assertOptions(options: unknown): void {
 export function assertFlag(name: string, value: unknown): void {
   if (typeof value !== 'boolean') throw new TypeError(`\`${name}\` must be a boolean.`);
 }
+
+/** Reads by index, since subclasses of arrays may override everything else, and other ways may skip holes. */
+export function copyArray<T>(array: readonly T[]): T[] {
+  const copy: T[] = [];
+  for (let i = 0; i < array.length; i++) copy.push(array[i] as T);
+  return copy;
+}

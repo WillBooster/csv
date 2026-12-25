@@ -155,3 +155,21 @@ test('fields beyond the columns are dropped but still checked', () => {
     expect(() => parse(input, { ...options, trim: true })).toThrow(CsvParseError);
   }
 });
+
+test('subclasses of arrays name columns by their elements', () => {
+  class FrozenColumns extends Array<string> {
+    constructor(...names: string[]) {
+      super(...names);
+      Object.freeze(this);
+    }
+    override *[Symbol.iterator](): ArrayIterator<string> {
+      yield 'x';
+    }
+  }
+  const [record] = parse('1,2', { columns: new FrozenColumns('__proto__', 'id') });
+  expect(Object.entries(record ?? {})).toEqual([
+    ['__proto__', '1'],
+    ['id', '2'],
+  ]);
+  expect(() => parse('1,2', { columns: new FrozenColumns('a', 'a') })).toThrow(TypeError);
+});

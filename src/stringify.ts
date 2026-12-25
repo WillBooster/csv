@@ -1,4 +1,4 @@
-import { assertDelimiter, assertFlag, assertOptions } from './options.js';
+import { assertDelimiter, assertFlag, assertOptions, copyArray } from './options.js';
 
 const BYTE_ORDER_MARK = '\uFEFF';
 const QUOTE = 0x22;
@@ -72,12 +72,10 @@ export function stringify(
   assertDelimiter(delimiter);
   const format = { delimiter, neutralizeFormulas, recordDelimiter };
 
-  const {
-    headerRow,
-    toRow,
-    isEmpty = false,
-  } = Array.isArray(data[0]) ? createRowReader(options) : createRecordReader(data, options);
-  return joinRows(headerRow, isEmpty ? [] : data, toRow, format, bom ? [BYTE_ORDER_MARK] : []);
+  const { headerRow, items, toRow } = Array.isArray(data[0])
+    ? createRowReader(data, options)
+    : createRecordReader(copyArray<unknown>(data), options);
+  return joinRows(headerRow, items, toRow, format, bom ? [BYTE_ORDER_MARK] : []);
 }
 
 interface FieldFormat {
@@ -88,8 +86,8 @@ interface FieldFormat {
 
 interface RowSource {
   headerRow?: readonly string[];
+  items: readonly unknown[];
   toRow: (item: unknown) => readonly unknown[];
-  isEmpty?: boolean;
 }
 
 /**
@@ -98,7 +96,7 @@ interface RowSource {
  */
 function joinRows(
   headerRow: readonly string[] | undefined,
-  data: readonly unknown[],
+  items: readonly unknown[],
   toRow: (item: unknown) => readonly unknown[],
   format: FieldFormat,
   chunks: string[]
@@ -107,8 +105,8 @@ function joinRows(
   // Joining the parts chunk by chunk frees them early and returns a string that does not refer to them.
   let parts: string[] = [];
   let fieldCount = 0;
-  for (let i = headerRow ? -1 : 0; i < data.length; i++) {
-    const row = headerRow && i < 0 ? headerRow : toRow(data[i]);
+  for (let i = headerRow ? -1 : 0; i < items.length; i++) {
+    const row = headerRow && i < 0 ? headerRow : toRow(items[i]);
     pushFields(parts, row, format);
     fieldCount += Math.max(row.length, 1);
     if (fieldCount >= FIELDS_PER_CHUNK) {
@@ -134,11 +132,14 @@ function pushFields(parts: string[], row: readonly unknown[], format: FieldForma
   for (let i = 1; i < row.length; i++) parts.push(formatField(row[i], format));
 }
 
-function createRowReader(options: RecordOptions & { columns?: readonly CsvColumn[] }): RowSource {
+function createRowReader(
+  rows: readonly unknown[],
+  options: RecordOptions & { columns?: readonly CsvColumn[] }
+): RowSource {
   if (options.columns !== undefined || options.header !== undefined) {
     throw new TypeError('`columns` and `header` apply only to records. Pass the header as the first row instead.');
   }
-  return { toRow: assertRow };
+  return { items: rows, toRow: assertRow };
 }
 
 function assertRow(row: unknown): readonly unknown[] {
@@ -154,24 +155,24 @@ function createRecordReader(
   if (options.columns !== undefined && !Array.isArray(options.columns)) {
     throw new TypeError('`columns` must be an array.');
   }
-  const source: readonly unknown[] = options.columns ?? collectKeys(records);
-  // Reading by index finds the holes of sparse arrays, unlike `map`.
-  const columns = Array.from({ length: source.length }, (_, i) => {
-    const column = source[i] as CsvColumn | undefined;
+  const source: (CsvColumn | undefined)[] = options.columns ? copyArray(options.columns) : collectKeys(records);
+  const columns = source.map((column) => {
     const { key, header } = typeof column === 'string' ? { key: column, header: column } : (column ?? {});
     if (typeof key !== 'string' || typeof header !== 'string') {
       throw new TypeError('A column must be a key or have a string `key` and a string `header`.');
     }
     return { key, header, isInherited: key in Object.prototype };
   });
+  if (columns.length === 0) return { items: [], toRow: assertRow };
+
   return {
-    headerRow: columns.length > 0 && (options.header ?? true) ? columns.map(({ header }) => header) : undefined,
+    headerRow: (options.header ?? true) ? columns.map(({ header }) => header) : undefined,
+    items: records,
     // Reads getters of class instances, but not what every object inherits (e.g., `constructor`).
     toRow: (record) =>
       columns.map(({ key, isInherited }) =>
         isInherited && !Object.hasOwn(record as object, key) ? undefined : (record as Record<string, unknown>)[key]
       ),
-    isEmpty: columns.length === 0,
   };
 }
 
@@ -221,7 +222,8 @@ function needsQuotes(text: string, delimiter: string): boolean {
 function toText(value: unknown): string {
   if (typeof value === 'number' || typeof value === 'bigint' || typeof value === 'boolean') return String(value);
   if (value === undefined || value === null) return '';
-  if (isDate(value)) return value.toISOString();
+  // A subclass may override the method (e.g., to format dates for display).
+  if (isDate(value)) return Date.prototype.toISOString.call(value);
   throw new TypeError(`Cannot write a value of type ${typeof value} as a CSV field.`);
 }
 

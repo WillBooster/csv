@@ -124,3 +124,19 @@ describe('formula neutralization', () => {
     expect(stringify([['=1', '-1']])).toBe('=1,-1\n');
   });
 });
+
+test('subclasses of arrays and dates do not change what is written', () => {
+  class ActiveRecords extends Array<object> {
+    override *[Symbol.iterator](): ArrayIterator<object> {
+      yield this[0] as object;
+    }
+  }
+  class DisplayDate extends Date {
+    override toISOString(): string {
+      return '01/01/1970';
+    }
+  }
+  const records = new ActiveRecords({ id: 1 }, { id: 2, note: new DisplayDate(0) });
+  expect(stringify(records as { id: number }[])).toBe('id,note\n1,\n2,1970-01-01T00:00:00.000Z\n');
+  expect(() => stringify(new ActiveRecords({ id: 1 }, [2]) as { id: number }[])).toThrow(TypeError);
+});
