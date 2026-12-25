@@ -11,9 +11,14 @@ export function assertDelimiter(delimiter: string): void {
 
 /** Rejects options such as a delimiter alone, whose properties would all count as omitted. */
 export function assertOptions(options: unknown): void {
-  if (typeof options !== 'object' || !options || Array.isArray(options)) {
+  if (!isObject(options) || Array.isArray(options)) {
     throw new TypeError('The options must be an object.');
   }
+}
+
+/** Classes and other functions with properties can be options, records, and columns too. */
+export function isObject(value: unknown): value is object {
+  return (typeof value === 'object' && value !== null) || typeof value === 'function';
 }
 
 /** Rejects flags such as `'false'`, which would count as `true`. */

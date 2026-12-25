@@ -1,4 +1,4 @@
-import { assertDelimiter, assertFlag, assertOptions, copyArray, CR, LF, QUOTE } from './options.js';
+import { assertDelimiter, assertFlag, assertOptions, copyArray, CR, isObject, LF, QUOTE } from './options.js';
 
 const BYTE_ORDER_MARK = '\uFEFF';
 const FORMULA_STARTS = new Set('=+-@\t\r\n＝＋－＠');
@@ -214,11 +214,6 @@ function assertRecord(record: unknown): Record<string, unknown> {
     throw new TypeError('Every record must be an object other than an array, since the first element is not an array.');
   }
   return record as Record<string, unknown>;
-}
-
-/** Classes with static properties can be records and columns too. */
-function isObject(value: unknown): value is object {
-  return (typeof value === 'object' && value !== null) || typeof value === 'function';
 }
 
 function collectKeys(records: readonly object[]): string[] {

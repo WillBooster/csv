@@ -145,7 +145,7 @@ describe('formula neutralization', () => {
   });
 });
 
-test('classes can be records and columns', () => {
+test('classes can be records, columns, and options', () => {
   class Job {
     static readonly id = 1;
   }
@@ -153,7 +153,11 @@ test('classes can be records and columns', () => {
     static readonly key = 'id';
     static readonly header = 'ID';
   }
-  expect(stringify([Job], { columns: [IdColumn] })).toBe('ID\n1\n');
+  class Options {
+    static readonly columns = [IdColumn];
+    static readonly recordDelimiter = '\r\n';
+  }
+  expect(stringify([Job], Options)).toBe('ID\r\n1\r\n');
 });
 
 test('getters of a column do not change which columns are written', () => {
@@ -178,6 +182,7 @@ test('options are read once', () => {
     },
   };
   expect(stringify([{ id: 1 }], options)).toBe('id\n1\n');
+  expect(readCount).toBe(1);
 });
 
 test('subclasses of arrays and dates do not change what is written', () => {
