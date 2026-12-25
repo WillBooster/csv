@@ -201,8 +201,9 @@ function normalizeColumn(column: CsvColumn): NormalizedColumn {
 }
 
 function assertColumn(column: CsvColumn | undefined): CsvColumn {
-  if (typeof column !== 'string' && (typeof column !== 'object' || column === null)) throw createColumnError();
-  return column;
+  // Classes with a static `key` and `header` are columns too.
+  if (typeof column !== 'string' && Object(column) !== column) throw createColumnError();
+  return column as CsvColumn;
 }
 
 function createColumnError(): TypeError {
