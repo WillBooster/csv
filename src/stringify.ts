@@ -173,7 +173,7 @@ function createRecordReader(
     throw new TypeError('`columns` must be an array.');
   }
   // Getters of a column may change the other ones.
-  const givenOrAllColumns = copyArray(givenColumns ?? collectKeys(records), (column) => column);
+  const givenOrAllColumns = copyArray(givenColumns ?? collectKeys(records), assertColumn);
   const columns = givenOrAllColumns.map((column) => normalizeColumn(column));
   if (columns.length === 0) return { items: [], toRow: assertRow };
 
@@ -194,12 +194,19 @@ interface NormalizedColumn {
   isInherited: boolean;
 }
 
-function normalizeColumn(column: CsvColumn | undefined): NormalizedColumn {
-  const { key, header } = typeof column === 'string' ? { key: column, header: column } : (column ?? {});
-  if (typeof key !== 'string' || typeof header !== 'string') {
-    throw new TypeError('A column must be a key or have a string `key` and a string `header`.');
-  }
+function normalizeColumn(column: CsvColumn): NormalizedColumn {
+  const { key, header } = typeof column === 'string' ? { key: column, header: column } : column;
+  if (typeof key !== 'string' || typeof header !== 'string') throw createColumnError();
   return { key, header, isInherited: key in Object.prototype };
+}
+
+function assertColumn(column: CsvColumn | undefined): CsvColumn {
+  if (typeof column !== 'string' && (typeof column !== 'object' || column === null)) throw createColumnError();
+  return column;
+}
+
+function createColumnError(): TypeError {
+  return new TypeError('A column must be a key or have a string `key` and a string `header`.');
 }
 
 function assertRecord(record: unknown): Record<string, unknown> {
