@@ -72,8 +72,10 @@ export function stringify(
   assertDelimiter(delimiter);
   const format = { delimiter, neutralizeFormulas, recordDelimiter };
 
-  const rows = Array.isArray(data[0]) ? readRows(data, options) : readRecords(data, options);
-  return joinRows(rows, format, bom ? [BYTE_ORDER_MARK] : []);
+  const writer = new RowWriter(format);
+  if (Array.isArray(data[0])) writeRows(writer, data, options);
+  else writeRecords(writer, data, options);
+  return (bom ? BYTE_ORDER_MARK : '') + writer.finish();
 }
 
 interface FieldFormat {
@@ -82,54 +84,64 @@ interface FieldFormat {
   recordDelimiter: string;
 }
 
-function joinRows(rows: Iterable<readonly unknown[]>, format: FieldFormat, chunks: string[]): string {
-  const { delimiter, recordDelimiter } = format;
-  // Joining the parts chunk by chunk frees them early and returns a string that does not refer to them.
-  let parts: string[] = [];
-  let fieldCount = 0;
-  for (const row of rows) {
-    pushFields(parts, row, format);
-    fieldCount += Math.max(row.length, 1);
-    if (fieldCount >= FIELDS_PER_CHUNK) {
-      chunks.push(parts.join(delimiter), recordDelimiter);
-      parts = [];
-      fieldCount = 0;
-    }
+/** Joining the parts chunk by chunk frees them early and returns a string that does not refer to them. */
+class RowWriter {
+  private readonly format: FieldFormat;
+  private readonly chunks: string[] = [];
+  /** Joined with the delimiter. */
+  private parts: string[] = [];
+  private fieldCount = 0;
+
+  constructor(format: FieldFormat) {
+    this.format = format;
   }
-  if (parts.length > 0) chunks.push(parts.join(delimiter), recordDelimiter);
-  return chunks.join('');
+
+  write(row: readonly unknown[]): void {
+    const { format, parts } = this;
+    let first = row.length > 0 ? formatField(row[0], format) : '';
+    // Quotes keep a single empty field from being an empty line, and a leading delimiter from being a byte order mark.
+    if (first === '' && (row.length === 1 || (row.length > 1 && format.delimiter === BYTE_ORDER_MARK))) first = '""';
+    // No delimiter belongs between rows, so the last field of the previous row and the first one share a part.
+    if (parts.length > 0) parts[parts.length - 1] += format.recordDelimiter + first;
+    else parts.push(first);
+    // An index loop, unlike `map`, does not skip the holes of sparse arrays.
+    for (let i = 1; i < row.length; i++) parts.push(formatField(row[i], format));
+
+    this.fieldCount += Math.max(row.length, 1);
+    if (this.fieldCount >= FIELDS_PER_CHUNK) this.endChunk();
+  }
+
+  finish(): string {
+    if (this.parts.length > 0) this.endChunk();
+    return this.chunks.join('');
+  }
+
+  private endChunk(): void {
+    this.chunks.push(this.parts.join(this.format.delimiter), this.format.recordDelimiter);
+    this.parts = [];
+    this.fieldCount = 0;
+  }
 }
 
-/** Appends the row to `parts`, whose elements are joined with the delimiter. */
-function pushFields(parts: string[], row: readonly unknown[], format: FieldFormat): void {
-  const { delimiter, recordDelimiter } = format;
-  let first = row.length > 0 ? formatField(row[0], format) : '';
-  // Quotes keep a single empty field from being an empty line, and a leading delimiter from being a byte order mark.
-  if (first === '' && (row.length === 1 || (row.length > 1 && delimiter === BYTE_ORDER_MARK))) first = '""';
-  // No delimiter belongs between rows, so the last field of the previous row and the first one share a part.
-  if (parts.length > 0) parts[parts.length - 1] += recordDelimiter + first;
-  else parts.push(first);
-  // An index loop, unlike `map`, does not skip the holes of sparse arrays.
-  for (let i = 1; i < row.length; i++) parts.push(formatField(row[i], format));
-}
-
-function* readRows(
+function writeRows(
+  writer: RowWriter,
   rows: readonly unknown[],
   options: RecordOptions & { columns?: readonly CsvColumn[] }
-): Generator<readonly unknown[]> {
+): void {
   if (options.columns !== undefined || options.header !== undefined) {
     throw new TypeError('`columns` and `header` apply only to records. Pass the header as the first row instead.');
   }
   for (const row of rows) {
     if (!Array.isArray(row)) throw new TypeError('Every row must be an array, since the first one is.');
-    yield row;
+    writer.write(row);
   }
 }
 
-function* readRecords(
+function writeRecords(
+  writer: RowWriter,
   records: readonly unknown[],
   options: RecordOptions & { columns?: readonly CsvColumn[] }
-): Generator<readonly unknown[]> {
+): void {
   assertRecords(records);
   if (options.columns !== undefined && !Array.isArray(options.columns)) {
     throw new TypeError('`columns` must be an array.');
@@ -146,10 +158,12 @@ function* readRecords(
   });
   if (columns.length === 0) return;
 
-  if (options.header ?? true) yield columns.map(({ header }) => header);
+  if (options.header ?? true) writer.write(columns.map(({ header }) => header));
   for (const record of records) {
     // Reads getters of class instances, but not what every object inherits (e.g., `constructor`).
-    yield columns.map(({ key, isInherited }) => (isInherited && !Object.hasOwn(record, key) ? undefined : record[key]));
+    writer.write(
+      columns.map(({ key, isInherited }) => (isInherited && !Object.hasOwn(record, key) ? undefined : record[key]))
+    );
   }
 }
 

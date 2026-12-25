@@ -311,7 +311,8 @@ class RowReader {
   private endChunk(): void {
     if (this.chunkEnd === 0) return;
     this.chunkEnd = 0;
-    this.usedLength /= 2;
+    // V8 would discard optimized code if this integer became a fraction.
+    this.usedLength = Math.floor(this.usedLength / 2);
   }
 }
 
