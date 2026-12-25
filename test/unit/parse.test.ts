@@ -124,6 +124,8 @@ describe('malformed input', () => {
 
   test('rejects a flag that is not a boolean', () => {
     expect(() => parse('a', { skipEmptyLines: 'false' as unknown as boolean })).toThrow(TypeError);
+    expect(() => parse('a', ';' as unknown as object)).toThrow(TypeError);
+    expect(() => parse('a', [';'] as object)).toThrow(TypeError);
   });
 
   test.each([[['a', 'a']], [['a', undefined]], ['ab'], [new Set(['a', 'b'])]])('rejects the columns %o', (columns) => {
@@ -141,4 +143,12 @@ describe('malformed input', () => {
     expect(message).toMatch(/"a+…" is duplicated/);
     expect(message.length).toBeLessThan(200);
   });
+});
+
+test('fields beyond the columns are dropped but still checked', () => {
+  const options = { columns: ['id'], relaxColumnCount: true };
+  expect(parse('1,b,"c ""d"""\n2,"e"\n3', options)).toEqual([{ id: '1' }, { id: '2' }, { id: '3' }]);
+  expect(parse('id\n1,"a ""b"" c"', { columns: true, relaxColumnCount: true })).toEqual([{ id: '1' }]);
+  expect(parse('a\n\n', { columns: [], relaxColumnCount: true, skipEmptyLines: true })).toEqual([{}]);
+  for (const input of ['1,a"b', '1,"a""b', '1,"a""b"c']) expect(() => parse(input, options)).toThrow(CsvParseError);
 });

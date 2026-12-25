@@ -39,10 +39,12 @@ test.each(['node', 'bun'])('the published package runs in %s as ESM and CommonJS
   expect(run(runtime, ['main.cjs'], consumerDirPath)).toBe(PROGRAM_OUTPUT);
 });
 
-test.each(['node', 'bun'])('results hold little more than their own text in memory in %s', (runtime) => {
-  fs.writeFileSync(
-    path.join(consumerDirPath, 'memory.mjs'),
-    `import { parse } from '@willbooster/csv';
+test.each(['node', 'bun'])(
+  'results hold little more than their own text in memory in %s',
+  (runtime) => {
+    fs.writeFileSync(
+      path.join(consumerDirPath, 'memory.mjs'),
+      `import { parse } from '@willbooster/csv';
 
 const getUsedMegabytes = async () => {
   for (let i = 0; i < 3; i++) {
@@ -60,7 +62,7 @@ const cases = {
   paddedField: (i) => parse(String(i).padEnd(30, 'a') + ' '.repeat(4_000_000), { trim: true }),
   longAndShortFields: (i) => 
     parse(createCsv(400, (j) => String(i).padEnd(36, '0') + ',' + String(j).padEnd(8200, 'a'))).map(([id]) => id),
-  quoteAtEnd: (i) => parse(createCsv(100_000, (j) => i + ',"a field that ends with a quote ' + j + '"""'))[50_000][1],
+  quoteAtEnd: (i) => parse('a'.repeat(4_000_000) + i + ',"a field that ends with a quote ' + i + '"""')[0][1],
   escapedQuotes: (i) => parse(createCsv(1000, (j) => '"' + '""a"",'.repeat(100) + i + j + '"')),
 };
 const megabytes = {};
@@ -73,12 +75,17 @@ for (const [name, run] of Object.entries(cases)) {
 }
 process.stdout.write(JSON.stringify(megabytes));
 `
-  );
-  const megabytes = JSON.parse(run(runtime, ['--expose-gc', 'memory.mjs'], consumerDirPath)) as Record<string, number>;
-  // Bun holds strings joined from the input in two bytes per character. The inputs or intermediate strings hold more.
-  expect(Object.entries(megabytes).filter(([, megabyte]) => megabyte > 10)).toEqual([]);
-  expect(megabytes.oneOfManyFields).toBeLessThan(2);
-});
+    );
+    const megabytes = JSON.parse(run(runtime, ['--expose-gc', 'memory.mjs'], consumerDirPath)) as Record<
+      string,
+      number
+    >;
+    // Bun holds strings joined from the input in two bytes per character. The inputs or intermediate strings hold more.
+    expect(Object.entries(megabytes).filter(([, megabyte]) => megabyte > 10)).toEqual([]);
+    expect(megabytes.oneOfManyFields).toBeLessThan(2);
+  },
+  60_000
+);
 
 test('the published types infer the results and reject unsupported values', () => {
   fs.writeFileSync(

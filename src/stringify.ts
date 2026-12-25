@@ -1,4 +1,4 @@
-import { assertDelimiter, assertFlags } from './options.js';
+import { assertDelimiter, assertFlags, assertOptions } from './options.js';
 
 const BYTE_ORDER_MARK = '\uFEFF';
 const QUOTE = 0x22;
@@ -60,6 +60,7 @@ export function stringify(
   data: readonly (readonly CsvValue[])[] | readonly object[],
   options: StringifyOptions & RecordOptions & { columns?: readonly CsvColumn[] } = {}
 ): string {
+  assertOptions(options);
   const { bom = false, delimiter = ',', header = true, neutralizeFormulas = false, recordDelimiter = '\n' } = options;
   if (!Array.isArray(data)) throw new TypeError('The data must be an array.');
   assertFlags({ bom, header, neutralizeFormulas });

@@ -99,6 +99,8 @@ describe('records', () => {
 test('rejects columns for rows', () => {
   // @ts-expect-error -- The types reject this too.
   expect(() => stringify([['a']], { columns: ['a'] })).toThrow(TypeError);
+  expect(() => stringify([['a']], ';' as unknown as object)).toThrow(TypeError);
+  expect(() => stringify([['a']], [';'] as object)).toThrow(TypeError);
 });
 
 describe('formula neutralization', () => {

@@ -1,4 +1,4 @@
-import { assertDelimiter, assertFlags } from './options.js';
+import { assertDelimiter, assertFlags, assertOptions } from './options.js';
 
 const BYTE_ORDER_MARK = '\uFEFF';
 const MIN_CHUNK_LENGTH = 64;
@@ -59,6 +59,7 @@ export function parse(
   options: ParseOptions & { columns?: boolean | readonly string[] } = {}
 ): string[][] | Partial<Record<string, string>>[] {
   if (typeof input !== 'string') throw new TypeError('The input must be a string.');
+  assertOptions(options);
   const { columns = false, relaxColumnCount = false, skipEmptyLines = false, trim = false } = options;
   assertFlags({ relaxColumnCount, skipEmptyLines, trim });
   assertColumns(columns);
@@ -66,6 +67,7 @@ export function parse(
   let toRecord = Array.isArray(columns) ? createRecordFactory(columns, (message) => new TypeError(message)) : undefined;
 
   const reader = new RowReader(input, options);
+  if (Array.isArray(columns)) reader.maxFieldCount = Math.max(columns.length, 1);
   const rows: string[][] = [];
   const records: Record<string, string>[] = [];
   while (reader.position < input.length) {
@@ -83,8 +85,12 @@ export function parse(
     }
     // The copy has no spare capacity, unlike an array that grew field by field.
     const fields = reader.fields.slice(0, count);
-    if (columns) toRecord = createRecordFactory(fields, (message) => createError(input, start, message));
-    else rows.push(fields);
+    if (columns) {
+      toRecord = createRecordFactory(fields, (message) => createError(input, start, message));
+      reader.maxFieldCount = count;
+    } else {
+      rows.push(fields);
+    }
   }
   return columns ? records : rows;
 }
@@ -144,6 +150,8 @@ class RowReader {
   /** Starts with the fields of the last row. Reused for every row, so it may end with fields of earlier rows. */
   readonly fields: string[] = [];
   isEmptyLine = false;
+  /** Further fields are checked and counted, but read as empty strings. Must be positive to detect empty lines. */
+  maxFieldCount = Number.POSITIVE_INFINITY;
 
   private readonly input: string;
   private readonly delimiter: string;
@@ -152,6 +160,7 @@ class RowReader {
   private nextQuote = -1;
   private nextLf = -1;
   private nextCr = -1;
+  private isDiscarded = false;
   private chunk = '';
   private chunkStart = 0;
   private chunkEnd = 0;
@@ -176,6 +185,7 @@ class RowReader {
       position++;
       if (trim) position = this.skipWhitespace(position);
       isQuoted = input.charAt(position) === '"';
+      this.isDiscarded = count >= this.maxFieldCount;
       fields[count++] = isQuoted ? this.readQuotedField(position) : this.readUnquotedField(position);
       position = this.position;
     } while (input.charAt(position) === this.delimiter);
@@ -197,22 +207,17 @@ class RowReader {
       throw createError(this.input, this.nextQuote, 'Unexpected quote in an unquoted field');
     }
     this.position = end;
-    if (!this.trim) return this.copy(start, end);
-    let textEnd = end;
-    while (textEnd > start && this.input.charAt(textEnd - 1).trim() === '') textEnd--;
-    return this.copy(start, textEnd);
+    const isPadded = this.trim && this.input.charAt(end - 1).trim() === '';
+    return this.copy(start, isPadded ? start + this.input.slice(start, end).trimEnd().length : end);
   }
 
   private readQuotedField(openingQuote: number): string {
     const { input } = this;
-    let textStart = openingQuote + 1;
-    let closingQuote = input.indexOf('"', textStart);
-    let parts: string[] | undefined;
+    let escapeCount = 0;
+    let closingQuote = input.indexOf('"', openingQuote + 1);
     while (closingQuote !== -1 && input.charAt(closingQuote + 1) === '"') {
-      parts ??= [];
-      parts.push(input.slice(textStart, closingQuote + 1));
-      textStart = closingQuote + 2;
-      closingQuote = input.indexOf('"', textStart);
+      escapeCount++;
+      closingQuote = input.indexOf('"', closingQuote + 2);
     }
     if (closingQuote === -1) throw createError(input, openingQuote, 'Unterminated quoted field');
 
@@ -221,11 +226,23 @@ class RowReader {
       throw createError(input, end, 'Unexpected character after a closing quote');
     }
     this.position = end;
-    if (!parts) return this.copy(textStart, closingQuote);
+    if (escapeCount === 0) return this.copy(openingQuote + 1, closingQuote);
     // Engines may return the only part that is not empty as it is.
-    if (parts.length === 1 && textStart === closingQuote) return this.copy(openingQuote + 1, closingQuote - 1);
+    if (escapeCount === 1 && input.charAt(closingQuote - 1) === '"')
+      return this.copy(openingQuote + 1, closingQuote - 1);
+    return this.isDiscarded ? '' : this.unescape(openingQuote + 1, closingQuote);
+  }
+
+  /** Runs only for valid fields, since the parts of a long unterminated one would need much memory for nothing. */
+  private unescape(start: number, end: number): string {
+    const parts: string[] = [];
+    let textStart = start;
+    for (let quote = this.input.indexOf('"', start); quote < end; quote = this.input.indexOf('"', textStart)) {
+      parts.push(this.input.slice(textStart, quote + 1));
+      textStart = quote + 2;
+    }
     // Joining copies the parts, unlike `replaceAll`, which returns a string that refers to the input in V8.
-    parts.push(input.slice(textStart, closingQuote));
+    parts.push(this.input.slice(textStart, end));
     return parts.join('');
   }
 
@@ -243,10 +260,12 @@ class RowReader {
   }
 
   private skipWhitespace(start: number): number {
-    const { input } = this;
+    const { delimiter, input } = this;
     let position = start;
     for (; position < input.length; position++) {
       const character = input.charAt(position);
+      // Calling `trim` for each space would be slow.
+      if (character === ' ' && delimiter !== ' ') continue;
       if (this.isFieldEnd(character) || character.trim() !== '') break;
     }
     return position;
@@ -261,6 +280,7 @@ class RowReader {
    * of the input would keep all of it in memory. This one refers to a copied chunk instead, or is a copy if it is long.
    */
   private copy(start: number, end: number): string {
+    if (this.isDiscarded) return '';
     const length = end - start;
     if (length > MAX_LENGTH_IN_CHUNK) {
       if (this.chunkEnd > 0) {

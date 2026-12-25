@@ -5,6 +5,13 @@ export function assertDelimiter(delimiter: string): void {
   }
 }
 
+/** Rejects options such as a delimiter alone, whose properties would all count as omitted. */
+export function assertOptions(options: unknown): void {
+  if (typeof options !== 'object' || !options || Array.isArray(options)) {
+    throw new TypeError('The options must be an object.');
+  }
+}
+
 /** Rejects flags such as `'false'`, which would count as `true`. */
 export function assertFlags(flags: Readonly<Record<string, unknown>>): void {
   for (const [name, value] of Object.entries(flags)) {
