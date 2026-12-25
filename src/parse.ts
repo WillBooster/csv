@@ -66,7 +66,7 @@ export function parse(
   assertFlag('skipEmptyLines', skipEmptyLines);
   assertFlag('trim', trim);
   assertColumns(givenColumns);
-  const columns = Array.isArray(givenColumns) ? copyArray(givenColumns) : givenColumns;
+  const columns = Array.isArray(givenColumns) ? copyArray(givenColumns, assertName) : givenColumns;
   let expectedCount = Array.isArray(columns) ? columns.length : undefined;
   let toRecord = Array.isArray(columns) ? createRecordFactory(columns, (message) => new TypeError(message)) : undefined;
 
@@ -105,6 +105,11 @@ function assertColumns(columns: unknown): void {
   }
 }
 
+function assertName(name: unknown): string {
+  if (typeof name !== 'string') throw new TypeError('A column name must be a string');
+  return name;
+}
+
 function createRecordFactory(
   names: readonly string[],
   createNameError: (message: string) => Error
@@ -132,7 +137,6 @@ function isAssignable(name: string): boolean {
 function assertUniqueNames(names: readonly string[], createNameError: (message: string) => Error): void {
   const seen = new Set<string>();
   for (const name of names) {
-    if (typeof name !== 'string') throw createNameError('A column name must be a string');
     if (seen.has(name)) {
       const shownName =
         name.length > MAX_NAME_LENGTH_IN_MESSAGE ? `${name.slice(0, MAX_NAME_LENGTH_IN_MESSAGE)}…` : name;

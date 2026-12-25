@@ -71,7 +71,7 @@ export function stringify(
 
   const { headerRow, items, toRow } = Array.isArray(data[0])
     ? createRowReader(data, options)
-    : createRecordReader(copyArray<unknown>(data), options);
+    : createRecordReader(copyArray(data, assertRecord), options);
   return joinRows(headerRow, items, toRow, format, bom ? [BYTE_ORDER_MARK] : []);
 }
 
@@ -145,21 +145,13 @@ function assertRow(row: unknown): readonly unknown[] {
 }
 
 function createRecordReader(
-  records: readonly unknown[],
+  records: readonly Record<string, unknown>[],
   options: RecordOptions & { columns?: readonly CsvColumn[] }
 ): RowSource {
-  assertRecords(records);
   if (options.columns !== undefined && !Array.isArray(options.columns)) {
     throw new TypeError('`columns` must be an array.');
   }
-  const source: (CsvColumn | undefined)[] = options.columns ? copyArray(options.columns) : collectKeys(records);
-  const columns = source.map((column) => {
-    const { key, header } = typeof column === 'string' ? { key: column, header: column } : (column ?? {});
-    if (typeof key !== 'string' || typeof header !== 'string') {
-      throw new TypeError('A column must be a key or have a string `key` and a string `header`.');
-    }
-    return { key, header, isInherited: key in Object.prototype };
-  });
+  const columns = copyArray<CsvColumn, NormalizedColumn>(options.columns ?? collectKeys(records), normalizeColumn);
   if (columns.length === 0) return { items: [], toRow: assertRow };
 
   return {
@@ -173,14 +165,25 @@ function createRecordReader(
   };
 }
 
-function assertRecords(records: readonly unknown[]): asserts records is readonly Readonly<Record<string, unknown>>[] {
-  for (const record of records) {
-    if (typeof record !== 'object' || record === null || Array.isArray(record)) {
-      throw new TypeError(
-        'Every record must be an object other than an array, since the first element is not an array.'
-      );
-    }
+interface NormalizedColumn {
+  key: string;
+  header: string;
+  isInherited: boolean;
+}
+
+function normalizeColumn(column: CsvColumn | undefined): NormalizedColumn {
+  const { key, header } = typeof column === 'string' ? { key: column, header: column } : (column ?? {});
+  if (typeof key !== 'string' || typeof header !== 'string') {
+    throw new TypeError('A column must be a key or have a string `key` and a string `header`.');
   }
+  return { key, header, isInherited: key in Object.prototype };
+}
+
+function assertRecord(record: unknown): Record<string, unknown> {
+  if (typeof record !== 'object' || record === null || Array.isArray(record)) {
+    throw new TypeError('Every record must be an object other than an array, since the first element is not an array.');
+  }
+  return record as Record<string, unknown>;
 }
 
 function collectKeys(records: readonly object[]): string[] {
@@ -219,7 +222,7 @@ function needsQuotes(text: string, delimiter: string): boolean {
 function toText(value: unknown): string {
   if (typeof value === 'number' || typeof value === 'bigint' || typeof value === 'boolean') return String(value);
   if (value === undefined || value === null) return '';
-  // A subclass may override the method (e.g., to format dates for display).
+  // Not `value.toISOString()`, which a subclass may override (e.g., to format dates for display).
   if (isDate(value)) return Date.prototype.toISOString.call(value);
   throw new TypeError(`Cannot write a value of type ${typeof value} as a CSV field.`);
 }

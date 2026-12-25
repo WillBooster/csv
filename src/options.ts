@@ -21,9 +21,12 @@ export function assertFlag(name: string, value: unknown): void {
   if (typeof value !== 'boolean') throw new TypeError(`\`${name}\` must be a boolean.`);
 }
 
-/** Reads by index, since subclasses of arrays may override everything else, and other ways may skip holes. */
-export function copyArray<T>(array: readonly T[]): T[] {
-  const copy: T[] = [];
-  for (let i = 0; i < array.length; i++) copy.push(array[i] as T);
+/**
+ * Reads by index, since subclasses of arrays may override everything else, and other ways may skip holes. `check` throws
+ * at the first wrong item, before a huge sparse array fills the memory.
+ */
+export function copyArray<T, U>(array: readonly T[], check: (item: T | undefined) => U): U[] {
+  const copy: U[] = [];
+  for (let i = 0; i < array.length; i++) copy.push(check(array[i]));
   return copy;
 }
