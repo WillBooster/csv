@@ -356,8 +356,6 @@ class RowReader {
   }
 }
 
-// oxlint-enable unicorn/prefer-code-point
-
 function copyText(text: string, start: number, end: number): string {
   // Joining two strings copies them, whereas `+` may only refer to them.
   return [text.slice(start, start + 1), text.slice(start + 1, end)].join('');
@@ -367,8 +365,8 @@ function createError(input: string, position: number, message: string): CsvParse
   let line = 1;
   let lineStart = input.startsWith(BYTE_ORDER_MARK) ? 1 : 0;
   for (let i = lineStart; i < position; i++) {
-    const character = input.charAt(i);
-    if (character === '\n' || (character === '\r' && input.charAt(i + 1) !== '\n')) {
+    const code = input.charCodeAt(i);
+    if (code === LF || (code === CR && input.charCodeAt(i + 1) !== LF)) {
       line++;
       lineStart = i + 1;
     }
