@@ -3,7 +3,7 @@ import { assertDelimiter, assertFlag, assertOptions, copyArray, CR, LF, QUOTE } 
 const BYTE_ORDER_MARK = '\uFEFF';
 const FORMULA_STARTS = new Set('=+-@\t\r\n＝＋－＠');
 const FIELDS_PER_CHUNK = 8192;
-const MIN_LENGTH_OF_LONG_PART = 256;
+const MIN_LENGTH_OF_LONG_PART = 128;
 const MAX_LENGTH_FOR_LOOP = 16;
 
 /**
