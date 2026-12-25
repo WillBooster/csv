@@ -100,7 +100,8 @@ try {
 
 - Fields containing a quote, the delimiter, CR, or LF are quoted, whatever `recordDelimiter` is.
 - A row with a single empty field is written as `""` to tell it from an empty line. A row without fields (`[]`) is an
-  empty line, which `parse` reads as a row with one empty field or skips.
+  empty line. `parse` skips it with `skipEmptyLines` and otherwise reads it as a row with one empty field, which among
+  wider rows is an error without `relaxColumnCount`.
 - Without `columns`, the keys come in the order in which the records first have them. `Object.keys` lists array indices
   such as `2026` before the other keys of a record. Pass `columns` to choose another order.
 - Every record is a row, and a missing value is an empty field. Without any column, no
