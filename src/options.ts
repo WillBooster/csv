@@ -13,8 +13,6 @@ export function assertOptions(options: unknown): void {
 }
 
 /** Rejects flags such as `'false'`, which would count as `true`. */
-export function assertFlags(flags: Readonly<Record<string, unknown>>): void {
-  for (const [name, value] of Object.entries(flags)) {
-    if (typeof value !== 'boolean') throw new TypeError(`\`${name}\` must be a boolean.`);
-  }
+export function assertFlag(name: string, value: unknown): void {
+  if (typeof value !== 'boolean') throw new TypeError(`\`${name}\` must be a boolean.`);
 }

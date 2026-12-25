@@ -1,9 +1,9 @@
-import { assertDelimiter, assertFlags, assertOptions } from './options.js';
+import { assertDelimiter, assertFlag, assertOptions } from './options.js';
 
 const BYTE_ORDER_MARK = '\uFEFF';
 const MIN_CHUNK_LENGTH = 64;
 const MAX_CHUNK_LENGTH = 8192;
-const MAX_LENGTH_IN_CHUNK = 1024;
+const MAX_LENGTH_IN_CHUNK = 128;
 const MAX_NAME_LENGTH_IN_MESSAGE = 100;
 
 export interface ParseOptions {
@@ -61,7 +61,9 @@ export function parse(
   if (typeof input !== 'string') throw new TypeError('The input must be a string.');
   assertOptions(options);
   const { columns = false, relaxColumnCount = false, skipEmptyLines = false, trim = false } = options;
-  assertFlags({ relaxColumnCount, skipEmptyLines, trim });
+  assertFlag('relaxColumnCount', relaxColumnCount);
+  assertFlag('skipEmptyLines', skipEmptyLines);
+  assertFlag('trim', trim);
   assertColumns(columns);
   let expectedCount = Array.isArray(columns) ? columns.length : undefined;
   let toRecord = Array.isArray(columns) ? createRecordFactory(columns, (message) => new TypeError(message)) : undefined;
@@ -196,10 +198,14 @@ class RowReader {
   }
 
   private readUnquotedField(start: number): string {
-    // Rows often have many empty fields, for which the searches below would be slow.
+    // Rows often have many fields without any or with one character, for which the searches below would be slow.
     if (this.isFieldEnd(this.input.charAt(start))) {
       this.position = start;
       return '';
+    }
+    if (this.isFieldEnd(this.input.charAt(start + 1))) {
+      this.position = start + 1;
+      return this.input.charAt(start);
     }
     const end = this.findFieldEnd(start);
     if (this.nextQuote < start) this.nextQuote = this.findFrom('"', start);
@@ -237,6 +243,7 @@ class RowReader {
 
   /** Runs only for valid fields, since the parts of a long unterminated one would need much memory for nothing. */
   private unescape(start: number, end: number): string {
+    if (end - start > MAX_LENGTH_IN_CHUNK) this.endChunk();
     const parts: string[] = [];
     let textStart = start;
     for (let quote = this.input.indexOf('"', start); quote < end; quote = this.input.indexOf('"', textStart)) {
@@ -285,11 +292,7 @@ class RowReader {
     if (this.isDiscarded) return '';
     const length = end - start;
     if (length > MAX_LENGTH_IN_CHUNK) {
-      if (this.chunkEnd > 0) {
-        // Ends the chunk and makes the next one end before such a field too, if the rows are alike.
-        this.chunkEnd = 0;
-        this.usedLength /= 2;
-      }
+      this.endChunk();
       return copyText(this.input, start, end);
     }
     if (end > this.chunkEnd) {
@@ -302,6 +305,13 @@ class RowReader {
     }
     this.usedLength += length + 3;
     return this.chunk.slice(start - this.chunkStart, end - this.chunkStart);
+  }
+
+  /** Ends the chunk before a field that is copied alone, and the next one before such a field too if rows are alike. */
+  private endChunk(): void {
+    if (this.chunkEnd === 0) return;
+    this.chunkEnd = 0;
+    this.usedLength /= 2;
   }
 }
 

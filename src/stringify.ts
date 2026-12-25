@@ -1,4 +1,4 @@
-import { assertDelimiter, assertFlags, assertOptions } from './options.js';
+import { assertDelimiter, assertFlag, assertOptions } from './options.js';
 
 const BYTE_ORDER_MARK = '\uFEFF';
 const QUOTE = 0x22;
@@ -63,7 +63,9 @@ export function stringify(
   assertOptions(options);
   const { bom = false, delimiter = ',', header = true, neutralizeFormulas = false, recordDelimiter = '\n' } = options;
   if (!Array.isArray(data)) throw new TypeError('The data must be an array.');
-  assertFlags({ bom, header, neutralizeFormulas });
+  assertFlag('bom', bom);
+  assertFlag('header', header);
+  assertFlag('neutralizeFormulas', neutralizeFormulas);
   if (!['\n', '\r\n', '\r'].includes(recordDelimiter)) {
     throw new TypeError(String.raw`The record delimiter must be \n, \r\n, or \r.`);
   }
