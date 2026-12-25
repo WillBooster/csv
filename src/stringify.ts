@@ -169,7 +169,6 @@ function createRecordReader(
   givenColumns: readonly CsvColumn[] | undefined,
   header = true
 ): RowSource {
-  // Not a copy, since getters may append records, which are written too.
   for (let i = 0; i < records.length; i++) assertRecord(records[i]);
   if (givenColumns !== undefined && !Array.isArray(givenColumns)) {
     throw new TypeError('`columns` must be an array.');
