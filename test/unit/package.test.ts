@@ -64,6 +64,11 @@ const cases = {
     parse(createCsv(400, (j) => String(i).padEnd(36, '0') + ',' + String(j).padEnd(8200, 'a'))).map(([id]) => id),
   quoteAtEnd: (i) => parse('a'.repeat(4_000_000) + i + ',"a field that ends with a quote ' + i + '"""')[0][1],
   escapedQuotes: (i) => parse(createCsv(1000, (j) => '"' + '""a"",'.repeat(100) + i + j + '"')),
+  escapedQuotesAmongShortFields: (i) =>
+    parse(createCsv(1700, (j) => {
+      const shortFields = [i, j, i + j].map((n) => String(n).padEnd(100, 'a'));
+      return (j % 11 === 10 ? '"' + 'a'.repeat(590) + '""' + j + '",' : i + j + ',') + shortFields.join(',');
+    })),
 };
 const megabytes = {};
 for (const [name, run] of Object.entries(cases)) {
@@ -128,5 +133,9 @@ function typeCheck(filePath: string): void {
 }
 
 function run(command: string, args: string[], cwd: string): string {
-  return execFileSync(command, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
+  return execFileSync(command, args, {
+    cwd,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
 }

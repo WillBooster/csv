@@ -91,12 +91,12 @@ try {
 | `bom`                | `false`  | Starts the output with a byte order mark, which Excel needs to read UTF-8.                                                                                |
 | `neutralizeFormulas` | `false`  | Prefixes `'` to strings that spreadsheets may evaluate. See [Formula injection](#formula-injection).                                                      |
 
-| Value                         | Field                                                  |
-| ----------------------------- | ------------------------------------------------------ |
-| `undefined`, `null`           | Empty                                                  |
-| `number`, `bigint`, `boolean` | What `String` returns, such as `-1`, `NaN`, and `true` |
-| `Date`                        | What `toISOString` returns; an invalid date throws     |
-| Other objects, functions      | Throws `TypeError`                                     |
+| Value                         | Field                                                             |
+| ----------------------------- | ----------------------------------------------------------------- |
+| `undefined`, `null`           | Empty                                                             |
+| `number`, `bigint`, `boolean` | What `String` returns, such as `-1`, `NaN`, and `true`            |
+| `Date`                        | What `Date.prototype.toISOString` returns; an invalid date throws |
+| Other objects, functions      | Throws `TypeError`                                                |
 
 - Fields containing a quote, the delimiter, CR, or LF are quoted, whatever `recordDelimiter` is.
 - A row with a single empty field is written as `""` to tell it from an empty line. A row without fields (`[]`) is an

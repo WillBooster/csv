@@ -95,12 +95,9 @@ export function parse(
     // The copy has no spare capacity, unlike an array that grew field by field.
     const fields = reader.fields.slice(0, count);
     if (columns) {
-      toRecord = createRecordFactory(
-        copyArray(
-          fields,
-          createNameCheck((message) => createError(input, start, message))
-        )
-      );
+      const checkName = createNameCheck((message) => createError(input, start, message));
+      for (const name of fields) checkName(name);
+      toRecord = createRecordFactory(fields);
       reader.maxFieldCount = count;
     } else {
       rows.push(fields);
@@ -257,12 +254,19 @@ class RowReader {
     // Engines may return the only part that is not empty as it is.
     if (escapeCount === 1 && input.charCodeAt(closingQuote - 1) === QUOTE)
       return this.copy(openingQuote + 1, closingQuote - 1);
-    return this.unescape(openingQuote + 1, closingQuote);
+    return this.unescape(openingQuote + 1, closingQuote, escapeCount);
   }
 
   /** Runs only for valid fields, since the parts of a long unterminated one would need much memory for nothing. */
-  private unescape(start: number, end: number): string {
-    if (end - start > MAX_LENGTH_IN_CHUNK) this.endChunk();
+  private unescape(start: number, end: number, escapeCount: number): string {
+    if (end > this.chunkEnd) {
+      if (end - start > MAX_LENGTH_IN_CHUNK) this.endChunk();
+    } else if (escapeCount * MIN_CHUNK_LENGTH <= end - start) {
+      // Other fields keep the chunk anyway, and V8 returns a string that refers to its parts instead of a second copy.
+      // With more escaped quotes, the references would need more memory than a copy. This part does not count as used,
+      // since other engines do copy it, so the next chunks should rather end before such fields.
+      return this.chunk.slice(start - this.chunkStart, end - this.chunkStart).replaceAll('""', '"');
+    }
     const parts: string[] = [];
     let textStart = start;
     for (let quote = this.input.indexOf('"', start); quote < end; quote = this.input.indexOf('"', textStart)) {
