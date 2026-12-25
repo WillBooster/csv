@@ -213,6 +213,7 @@ class RowReader {
       throw createError(this.input, this.nextQuote, 'Unexpected quote in an unquoted field');
     }
     this.position = end;
+    if (this.isDiscarded) return '';
     if (!this.trim) return this.copy(start, end);
     // The result refers to the whitespace too, which is no more than even the shortest chunk may hold for nothing.
     if (end - start <= MIN_CHUNK_LENGTH) return this.copy(start, end).trimEnd();
@@ -234,11 +235,12 @@ class RowReader {
       throw createError(input, end, 'Unexpected character after a closing quote');
     }
     this.position = end;
+    if (this.isDiscarded) return '';
     if (escapeCount === 0) return this.copy(openingQuote + 1, closingQuote);
     // Engines may return the only part that is not empty as it is.
     if (escapeCount === 1 && input.charAt(closingQuote - 1) === '"')
       return this.copy(openingQuote + 1, closingQuote - 1);
-    return this.isDiscarded ? '' : this.unescape(openingQuote + 1, closingQuote);
+    return this.unescape(openingQuote + 1, closingQuote);
   }
 
   /** Runs only for valid fields, since the parts of a long unterminated one would need much memory for nothing. */
@@ -289,7 +291,6 @@ class RowReader {
    * of the input would keep all of it in memory. This one refers to a copied chunk instead, or is a copy if it is long.
    */
   private copy(start: number, end: number): string {
-    if (this.isDiscarded) return '';
     const length = end - start;
     if (length > MAX_LENGTH_IN_CHUNK) {
       this.endChunk();

@@ -150,5 +150,8 @@ test('fields beyond the columns are dropped but still checked', () => {
   expect(parse('1,b,"c ""d"""\n2,"e"\n3', options)).toEqual([{ id: '1' }, { id: '2' }, { id: '3' }]);
   expect(parse('id\n1,"a ""b"" c"', { columns: true, relaxColumnCount: true })).toEqual([{ id: '1' }]);
   expect(parse('a\n\n', { columns: [], relaxColumnCount: true, skipEmptyLines: true })).toEqual([{}]);
-  for (const input of ['1,a"b', '1,"a""b', '1,"a""b"c']) expect(() => parse(input, options)).toThrow(CsvParseError);
+  for (const input of ['1,a"b', '1,"a""b', '1,"a""b"c']) {
+    expect(() => parse(input, options)).toThrow(CsvParseError);
+    expect(() => parse(input, { ...options, trim: true })).toThrow(CsvParseError);
+  }
 });
