@@ -58,10 +58,10 @@ export function stringify(
   options: StringifyOptions & RecordOptions & { columns?: readonly CsvColumn[] } = {}
 ): string {
   assertOptions(options);
-  const { bom = false, delimiter = ',', header = true, neutralizeFormulas = false, recordDelimiter = '\n' } = options;
+  const { bom = false, columns, delimiter = ',', header, neutralizeFormulas = false, recordDelimiter = '\n' } = options;
   if (!Array.isArray(data)) throw new TypeError('The data must be an array.');
   assertFlag('bom', bom);
-  assertFlag('header', header);
+  if (header !== undefined) assertFlag('header', header);
   assertFlag('neutralizeFormulas', neutralizeFormulas);
   if (!['\n', '\r\n', '\r'].includes(recordDelimiter)) {
     throw new TypeError(String.raw`The record delimiter must be \n, \r\n, or \r.`);
@@ -70,8 +70,8 @@ export function stringify(
   const format = { delimiter, neutralizeFormulas, recordDelimiter };
 
   const { headerRow, items, toRow } = Array.isArray(data[0])
-    ? createRowReader(data, options)
-    : createRecordReader(copyArray(data, assertRecord), options);
+    ? createRowReader(data, columns, header)
+    : createRecordReader(copyArray(data, assertRecord), columns, header);
   return joinRows(headerRow, items, toRow, format, bom ? [BYTE_ORDER_MARK] : []);
 }
 
@@ -131,9 +131,10 @@ function pushFields(parts: string[], row: readonly unknown[], format: FieldForma
 
 function createRowReader(
   rows: readonly unknown[],
-  options: RecordOptions & { columns?: readonly CsvColumn[] }
+  columns: readonly CsvColumn[] | undefined,
+  header: boolean | undefined
 ): RowSource {
-  if (options.columns !== undefined || options.header !== undefined) {
+  if (columns !== undefined || header !== undefined) {
     throw new TypeError('`columns` and `header` apply only to records. Pass the header as the first row instead.');
   }
   return { items: rows, toRow: assertRow };
@@ -146,16 +147,17 @@ function assertRow(row: unknown): readonly unknown[] {
 
 function createRecordReader(
   records: readonly Record<string, unknown>[],
-  options: RecordOptions & { columns?: readonly CsvColumn[] }
+  givenColumns: readonly CsvColumn[] | undefined,
+  header = true
 ): RowSource {
-  if (options.columns !== undefined && !Array.isArray(options.columns)) {
+  if (givenColumns !== undefined && !Array.isArray(givenColumns)) {
     throw new TypeError('`columns` must be an array.');
   }
-  const columns = copyArray<CsvColumn, NormalizedColumn>(options.columns ?? collectKeys(records), normalizeColumn);
+  const columns = copyArray<CsvColumn, NormalizedColumn>(givenColumns ?? collectKeys(records), normalizeColumn);
   if (columns.length === 0) return { items: [], toRow: assertRow };
 
   return {
-    headerRow: (options.header ?? true) ? columns.map(({ header }) => header) : undefined,
+    headerRow: header ? columns.map((column) => column.header) : undefined,
     items: records,
     // Reads getters of class instances, but not what every object inherits (e.g., `constructor`).
     toRow: (record) =>

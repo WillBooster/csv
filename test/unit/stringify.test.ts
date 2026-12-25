@@ -125,6 +125,16 @@ describe('formula neutralization', () => {
   });
 });
 
+test('options are read once', () => {
+  let readCount = 0;
+  const options = {
+    get header() {
+      return readCount++ === 0;
+    },
+  };
+  expect(stringify([{ id: 1 }], options)).toBe('id\n1\n');
+});
+
 test('subclasses of arrays and dates do not change what is written', () => {
   class ActiveRecords extends Array<object> {
     override *[Symbol.iterator](): ArrayIterator<object> {

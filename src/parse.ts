@@ -61,7 +61,14 @@ export function parse(
 ): string[][] | Partial<Record<string, string>>[] {
   if (typeof input !== 'string') throw new TypeError('The input must be a string.');
   assertOptions(options);
-  const { columns: givenColumns = false, relaxColumnCount = false, skipEmptyLines = false, trim = false } = options;
+  const {
+    columns: givenColumns = false,
+    delimiter = ',',
+    relaxColumnCount = false,
+    skipEmptyLines = false,
+    trim = false,
+  } = options;
+  assertDelimiter(delimiter);
   assertFlag('relaxColumnCount', relaxColumnCount);
   assertFlag('skipEmptyLines', skipEmptyLines);
   assertFlag('trim', trim);
@@ -75,7 +82,7 @@ export function parse(
   let expectedCount = Array.isArray(columns) ? columns.length : undefined;
   let toRecord = Array.isArray(columns) ? createRecordFactory(columns) : undefined;
 
-  const reader = new RowReader(input, options);
+  const reader = new RowReader(input, delimiter, trim);
   if (Array.isArray(columns)) reader.maxFieldCount = Math.max(columns.length, 1);
   const rows: string[][] = [];
   const records: Record<string, string>[] = [];
@@ -158,7 +165,7 @@ function isAssignable(name: string): boolean {
  */
 class RowReader {
   /** Unused, but V8 discards the optimized code when garbage collection removes the last instance and its hidden class. */
-  static readonly idleReader = new RowReader('', {});
+  static readonly idleReader = new RowReader('', ',', false);
 
   position: number;
   /** Starts with the fields of the last row. Reused for every row, so it may end with fields of earlier rows. */
@@ -182,8 +189,7 @@ class RowReader {
   /** The number of characters of the chunk that fields refer to, including up to two quotes and a delimiter for each. */
   private usedLength = MAX_CHUNK_LENGTH;
 
-  constructor(input: string, { delimiter = ',', trim = false }: ParseOptions) {
-    assertDelimiter(delimiter);
+  constructor(input: string, delimiter: string, trim: boolean) {
     this.input = input;
     this.delimiter = delimiter;
     this.delimiterCode = delimiter.charCodeAt(0);
@@ -321,12 +327,24 @@ class RowReader {
       // Fields may use as little of this chunk as of the last one, whose rest was copied for nothing.
       const chunkLength = Math.min(Math.max(length, this.usedLength * 2, MIN_CHUNK_LENGTH), MAX_CHUNK_LENGTH);
       this.chunkStart = start;
-      this.chunkEnd = start + chunkLength;
+      this.chunkEnd = this.findChunkEnd(start, end, start + chunkLength);
       this.chunk = copyText(this.input, start, this.chunkEnd);
       this.usedLength = 0;
     }
     this.usedLength += length + 3;
     return this.chunk.slice(start - this.chunkStart, end - this.chunkStart);
+  }
+
+  /** Avoids that the chunk has only a part of its last field, which would be copied again. */
+  private findChunkEnd(start: number, minEnd: number, maxEnd: number): number {
+    if (maxEnd >= this.input.length) return maxEnd;
+    const text = this.input.slice(start, maxEnd);
+    // The last field may be quoted and contain delimiters and line breaks.
+    const lastQuote = this.nextQuote < maxEnd ? text.lastIndexOf('"') : -1;
+    const isOpeningQuote = lastQuote > 0 && this.isFieldEnd(text.charCodeAt(lastQuote - 1));
+    const end =
+      start + (isOpeningQuote ? lastQuote : Math.max(text.lastIndexOf(this.delimiter), text.lastIndexOf('\n')));
+    return end < minEnd ? maxEnd : end;
   }
 
   /** Ends the chunk before a field that is copied alone, and the next one before such a field too if rows are alike. */

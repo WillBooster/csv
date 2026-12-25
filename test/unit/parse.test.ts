@@ -156,6 +156,16 @@ test('fields beyond the columns are dropped but still checked', () => {
   }
 });
 
+test('options are read once', () => {
+  let readCount = 0;
+  const options = {
+    get trim() {
+      return readCount++ === 0;
+    },
+  };
+  expect(parse(' a ', options)).toEqual([['a']]);
+});
+
 test('subclasses of arrays name columns by their elements', () => {
   class FrozenColumns extends Array<string> {
     constructor(...names: string[]) {
