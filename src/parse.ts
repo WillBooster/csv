@@ -130,6 +130,9 @@ function assertUniqueNames(names: readonly string[], createNameError: (message: 
  * the last position it was requested for, so that every search covers the input only once.
  */
 class RowReader {
+  /** Unused, but V8 discards the optimized code when garbage collection removes the last instance and its hidden class. */
+  static readonly idleReader = new RowReader('', {});
+
   position: number;
   /** Starts with the fields of the last row. Reused for every row, so it may end with fields of earlier rows. */
   readonly fields: string[] = [];
@@ -165,8 +168,7 @@ class RowReader {
     do {
       position++;
       if (trim) position = this.skipWhitespace(position);
-      if (this.nextQuote < position) this.nextQuote = this.findFrom('"', position);
-      isQuoted = this.nextQuote === position && position < input.length;
+      isQuoted = input.charAt(position) === '"';
       fields[count++] = isQuoted ? this.readQuotedField(position) : this.readUnquotedField(position);
       position = this.position;
     } while (input.charAt(position) === this.delimiter);
@@ -178,6 +180,7 @@ class RowReader {
 
   private readUnquotedField(start: number): string {
     const end = this.findFieldEnd(start);
+    if (this.nextQuote < start) this.nextQuote = this.findFrom('"', start);
     if (this.nextQuote < end) {
       throw createError(this.input, this.nextQuote, 'Unexpected quote in an unquoted field');
     }

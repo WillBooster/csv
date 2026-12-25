@@ -63,13 +63,13 @@ export function stringify(
     throw new TypeError(String.raw`The record delimiter must be \n, \r\n, or \r.`);
   }
   assertDelimiter(delimiter);
-  const formatField = createFieldFormatter(delimiter, neutralizeFormulas);
+  const format = { delimiter, needsQuotes: getNeedsQuotesPattern(delimiter), neutralizeFormulas };
 
   // Joining the parts chunk by chunk frees them early and returns a string that does not refer to them.
   const chunks: string[] = [];
   let parts: string[] = bom ? [BYTE_ORDER_MARK] : [];
   for (const row of Array.isArray(data[0]) ? readRows(data, options) : readRecords(data, options)) {
-    pushFields(parts, row, delimiter, formatField);
+    pushFields(parts, row, format);
     parts.push(recordDelimiter);
     if (parts.length >= PARTS_PER_CHUNK) {
       chunks.push(parts.join(''));
@@ -80,19 +80,21 @@ export function stringify(
   return chunks.join('');
 }
 
-function pushFields(
-  parts: string[],
-  row: readonly unknown[],
-  delimiter: string,
-  formatField: (value: unknown) => string
-): void {
+interface FieldFormat {
+  delimiter: string;
+  needsQuotes: RegExp;
+  neutralizeFormulas: boolean;
+}
+
+function pushFields(parts: string[], row: readonly unknown[], format: FieldFormat): void {
+  const { delimiter } = format;
   // An index loop, unlike `map`, does not skip the holes of sparse arrays.
   for (let i = 0; i < row.length; i++) {
-    const field = formatField(row[i]);
-    if (i > 0) parts.push(delimiter);
+    const field = formatField(row[i], format);
     // Quotes keep a single empty field from being an empty line, and a leading delimiter from being a byte order mark.
     const isAmbiguous = i === 0 && field === '' && (row.length === 1 || delimiter === BYTE_ORDER_MARK);
-    parts.push(isAmbiguous ? '""' : field);
+    // One part per field is faster to join than separate parts for the delimiters.
+    parts.push(i > 0 ? delimiter + field : isAmbiguous ? '""' : field);
   }
 }
 
@@ -148,13 +150,10 @@ function collectKeys(records: readonly object[]): string[] {
   return [...keys];
 }
 
-function createFieldFormatter(delimiter: string, neutralizeFormulas: boolean): (value: unknown) => string {
-  const needsQuotes = getNeedsQuotesPattern(delimiter);
-  return (value) => {
-    let text = typeof value === 'string' ? value : toText(value);
-    if (neutralizeFormulas && typeof value === 'string' && FORMULA_START.test(text)) text = `'${text}`;
-    return needsQuotes.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
-  };
+function formatField(value: unknown, { needsQuotes, neutralizeFormulas }: FieldFormat): string {
+  let text = typeof value === 'string' ? value : toText(value);
+  if (neutralizeFormulas && typeof value === 'string' && FORMULA_START.test(text)) text = `'${text}`;
+  return needsQuotes.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 
 /** Matches the delimiter, quotes, every line break, and a first character that would be read as a byte order mark. */
