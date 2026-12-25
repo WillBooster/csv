@@ -174,6 +174,18 @@ test('getters of a column do not change which columns are written', () => {
   expect(stringify([{ id: 1, name: 'a', note: 'b' }], { columns })).toBe('ID,name\n1,a\n');
 });
 
+test('records that getters append are written', () => {
+  const records: { id: number }[] = [
+    {
+      get id() {
+        if (records.length === 1) records.push({ id: 2 });
+        return 1;
+      },
+    },
+  ];
+  expect(stringify(records)).toBe('id\n1\n2\n');
+});
+
 test('options are read once', () => {
   let readCount = 0;
   const options = {

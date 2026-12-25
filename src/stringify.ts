@@ -72,7 +72,7 @@ export function stringify(
 
   const { headerRow, items, toRow } = Array.isArray(data[0])
     ? createRowReader(data, columns, header)
-    : createRecordReader(copyArray(data, assertRecord), columns, header);
+    : createRecordReader(data, columns, header);
   return joinRows(headerRow, items, toRow, format, bom ? [BYTE_ORDER_MARK] : []);
 }
 
@@ -165,10 +165,12 @@ function assertRow(row: unknown): readonly unknown[] {
 }
 
 function createRecordReader(
-  records: readonly Record<string, unknown>[],
+  records: readonly unknown[],
   givenColumns: readonly CsvColumn[] | undefined,
   header = true
 ): RowSource {
+  // Not a copy, since getters may append records, which are written too.
+  for (let i = 0; i < records.length; i++) assertRecord(records[i]);
   if (givenColumns !== undefined && !Array.isArray(givenColumns)) {
     throw new TypeError('`columns` must be an array.');
   }
@@ -181,10 +183,12 @@ function createRecordReader(
     headerRow: header ? columns.map((column) => column.header) : undefined,
     items: records,
     // Reads getters of class instances, but not what every object inherits (e.g., `constructor`).
-    toRow: (record) =>
-      columns.map(({ key, isInherited }) =>
-        isInherited && !Object.hasOwn(record as object, key) ? undefined : (record as Record<string, unknown>)[key]
-      ),
+    toRow: (item) => {
+      const record = assertRecord(item);
+      return columns.map(({ key, isInherited }) =>
+        isInherited && !Object.hasOwn(record, key) ? undefined : record[key]
+      );
+    },
   };
 }
 
@@ -216,10 +220,10 @@ function assertRecord(record: unknown): Record<string, unknown> {
   return record as Record<string, unknown>;
 }
 
-function collectKeys(records: readonly object[]): string[] {
+function collectKeys(records: readonly unknown[]): string[] {
   const keys = new Set<string>();
-  for (const record of records) {
-    for (const key of Object.keys(record)) keys.add(key);
+  for (let i = 0; i < records.length; i++) {
+    for (const key of Object.keys(assertRecord(records[i]))) keys.add(key);
   }
   return [...keys];
 }
