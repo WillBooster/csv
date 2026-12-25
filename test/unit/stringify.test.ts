@@ -145,12 +145,15 @@ describe('formula neutralization', () => {
   });
 });
 
-test('a class can be a column', () => {
+test('classes can be records and columns', () => {
+  class Job {
+    static readonly id = 1;
+  }
   class IdColumn {
     static readonly key = 'id';
     static readonly header = 'ID';
   }
-  expect(stringify([{ id: 1 }], { columns: [IdColumn] })).toBe('ID\n1\n');
+  expect(stringify([Job], { columns: [IdColumn] })).toBe('ID\n1\n');
 });
 
 test('getters of a column do not change which columns are written', () => {

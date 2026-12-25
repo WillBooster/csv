@@ -201,9 +201,8 @@ function normalizeColumn(column: CsvColumn): NormalizedColumn {
 }
 
 function assertColumn(column: CsvColumn | undefined): CsvColumn {
-  // Classes with a static `key` and `header` are columns too.
-  if (typeof column !== 'string' && Object(column) !== column) throw createColumnError();
-  return column as CsvColumn;
+  if (typeof column !== 'string' && !isObject(column)) throw createColumnError();
+  return column;
 }
 
 function createColumnError(): TypeError {
@@ -211,10 +210,15 @@ function createColumnError(): TypeError {
 }
 
 function assertRecord(record: unknown): Record<string, unknown> {
-  if (typeof record !== 'object' || record === null || Array.isArray(record)) {
+  if (!isObject(record) || Array.isArray(record)) {
     throw new TypeError('Every record must be an object other than an array, since the first element is not an array.');
   }
   return record as Record<string, unknown>;
+}
+
+/** Classes with static properties can be records and columns too. */
+function isObject(value: unknown): value is object {
+  return (typeof value === 'object' && value !== null) || typeof value === 'function';
 }
 
 function collectKeys(records: readonly object[]): string[] {
