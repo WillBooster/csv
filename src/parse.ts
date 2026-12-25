@@ -339,25 +339,37 @@ class RowReader {
   private findChunkEnd(start: number, minEnd: number, maxEnd: number): number {
     if (maxEnd >= this.input.length) return maxEnd;
     const text = this.input.slice(start, maxEnd);
-    // The last field may be quoted and contain delimiters and line breaks.
-    const lastQuote = this.nextQuote < maxEnd ? text.lastIndexOf('"') : -1;
-    const end = start + (this.isOpeningQuote(text, lastQuote) ? lastQuote : this.findLastFieldEnd(text, maxEnd));
+    const end = start + this.findLastFieldEnd(text, this.input.charCodeAt(start - 1) === QUOTE);
     return end < minEnd ? maxEnd : end;
   }
 
-  private isOpeningQuote(text: string, quote: number): boolean {
-    let position = quote - 1;
-    if (this.trim) {
-      while (position > 0 && !this.isFieldEnd(text.charCodeAt(position)) && text.charAt(position).trim() === '') {
-        position--;
-      }
+  private findLastFieldEnd(text: string, startsInQuotes: boolean): number {
+    const end = this.chunkStart + text.length;
+    if (startsInQuotes || this.nextQuote < end) {
+      const openingQuote = this.findLastOpenQuote(text, startsInQuotes);
+      if (openingQuote !== undefined) return openingQuote;
     }
-    return position >= 0 && this.isFieldEnd(text.charCodeAt(position));
+    const lastCr = this.nextCr < end ? text.lastIndexOf('\r') : -1;
+    return Math.max(text.lastIndexOf(this.delimiter), text.lastIndexOf('\n'), lastCr);
   }
 
-  private findLastFieldEnd(text: string, maxEnd: number): number {
-    const lastCr = this.nextCr < maxEnd ? text.lastIndexOf('\r') : -1;
-    return Math.max(text.lastIndexOf(this.delimiter), text.lastIndexOf('\n'), lastCr);
+  /** Returns the position of the opening quote of the field that `text` ends in, or -1 if it is before `text`. */
+  private findLastOpenQuote(text: string, startsInQuotes: boolean): number | undefined {
+    const lastQuote = text.lastIndexOf('"');
+    // Following all quotes is slow, and one between a field end and other text can only be the opening or closing one.
+    if (!this.trim && lastQuote > 0 && lastQuote < text.length - 1 && text.charCodeAt(lastQuote - 1) !== QUOTE) {
+      const isAfterFieldEnd = this.isFieldEnd(text.charCodeAt(lastQuote - 1));
+      if (isAfterFieldEnd !== this.isFieldEnd(text.charCodeAt(lastQuote + 1))) {
+        return isAfterFieldEnd ? lastQuote : undefined;
+      }
+    }
+    let openingQuote = startsInQuotes ? -1 : undefined;
+    for (let quote = text.indexOf('"'); quote !== -1; quote = text.indexOf('"', quote + 1)) {
+      if (openingQuote === undefined) openingQuote = quote;
+      else if (text.charCodeAt(quote + 1) === QUOTE) quote++;
+      else openingQuote = undefined;
+    }
+    return openingQuote;
   }
 
   /** Ends the chunk before a field that is copied alone, and the next one before such a field too if rows are alike. */
