@@ -1,8 +1,9 @@
-import { assertDelimiter } from './delimiter.js';
+import { assertDelimiter, assertFlags } from './options.js';
 
 const BYTE_ORDER_MARK = '\uFEFF';
 const FORMULA_START = /^[=+\-@\t\r\n＝＋－＠]/;
 const FIELDS_PER_CHUNK = 8192;
+const MAX_LENGTH_FOR_PATTERN = 1024;
 const needsQuotesPatterns = new Map<string, RegExp>();
 
 /**
@@ -57,8 +58,9 @@ export function stringify(
   data: readonly (readonly CsvValue[])[] | readonly object[],
   options: StringifyOptions & RecordOptions & { columns?: readonly CsvColumn[] } = {}
 ): string {
-  const { bom = false, delimiter = ',', neutralizeFormulas = false, recordDelimiter = '\n' } = options;
+  const { bom = false, delimiter = ',', header = true, neutralizeFormulas = false, recordDelimiter = '\n' } = options;
   if (!Array.isArray(data)) throw new TypeError('The data must be an array.');
+  assertFlags({ bom, header, neutralizeFormulas });
   if (!['\n', '\r\n', '\r'].includes(recordDelimiter)) {
     throw new TypeError(String.raw`The record delimiter must be \n, \r\n, or \r.`);
   }
@@ -120,8 +122,12 @@ function* readRecords(
   options: RecordOptions & { columns?: readonly CsvColumn[] }
 ): Generator<readonly unknown[]> {
   assertRecords(records);
-  const columns = (options.columns ?? collectKeys(records)).map((column) => {
-    const { key, header } = typeof column === 'string' ? { key: column, header: column } : column;
+  if (options.columns !== undefined && !Array.isArray(options.columns)) {
+    throw new TypeError('`columns` must be an array.');
+  }
+  // Unlike `map`, `Array.from` does not skip the holes of sparse arrays.
+  const columns = Array.from(options.columns ?? collectKeys(records), (column: CsvColumn | undefined) => {
+    const { key, header } = typeof column === 'string' ? { key: column, header: column } : (column ?? {});
     if (typeof key !== 'string' || typeof header !== 'string') {
       throw new TypeError('A column must be a key or have a string `key` and a string `header`.');
     }
@@ -154,10 +160,16 @@ function collectKeys(records: readonly object[]): string[] {
   return [...keys];
 }
 
-function formatField(value: unknown, { needsQuotes, neutralizeFormulas }: FieldFormat): string {
+function formatField(value: unknown, format: FieldFormat): string {
   let text = typeof value === 'string' ? value : toText(value);
-  if (neutralizeFormulas && typeof value === 'string' && FORMULA_START.test(text)) text = `'${text}`;
-  return needsQuotes.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+  if (format.neutralizeFormulas && typeof value === 'string' && FORMULA_START.test(text.charAt(0))) text = `'${text}`;
+  return hasSpecialCharacter(text, format) ? `"${text.replaceAll('"', '""')}"` : text;
+}
+
+function hasSpecialCharacter(text: string, { delimiter, needsQuotes }: FieldFormat): boolean {
+  // The pattern is faster for short fields, but engines keep the last text that matched in memory (`RegExp.input`).
+  if (text.length <= MAX_LENGTH_FOR_PATTERN) return needsQuotes.test(text);
+  return ['"', delimiter, '\n', '\r'].some((character) => text.includes(character)) || text.startsWith(BYTE_ORDER_MARK);
 }
 
 /** Matches the delimiter, quotes, every line break, and a first character that would be read as a byte order mark. */
@@ -179,6 +191,12 @@ function toText(value: unknown): string {
 }
 
 function isDate(value: unknown): value is Date {
-  // `instanceof` rejects dates of other realms, such as frames and `node:vm` contexts.
-  return typeof value === 'object' && Object.prototype.toString.call(value) === '[object Date]';
+  // `instanceof` rejects dates of other realms, such as frames and `node:vm` contexts, and any object can have the tag
+  // `Date`, but this method throws unless it is called on a date.
+  try {
+    Date.prototype.getTime.call(value);
+    return true;
+  } catch {
+    return false;
+  }
 }

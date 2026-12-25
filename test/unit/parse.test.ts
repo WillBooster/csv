@@ -122,6 +122,10 @@ describe('malformed input', () => {
     expect(() => parse('a', { delimiter })).toThrow(TypeError);
   });
 
+  test('rejects a flag that is not a boolean', () => {
+    expect(() => parse('a', { skipEmptyLines: 'false' as unknown as boolean })).toThrow(TypeError);
+  });
+
   test.each([[['a', 'a']], [['a', undefined]], ['ab'], [new Set(['a', 'b'])]])('rejects the columns %o', (columns) => {
     expect(() => parse('1,2', { columns: columns as string[] })).toThrow(TypeError);
   });

@@ -8,11 +8,12 @@ import { createRandom } from '../helpers/random.js';
 const TIMEOUT_MS = 60_000;
 const CASE_COUNT = 10_000;
 const RECORD_DELIMITERS = ['\n', '\r\n', '\r'] as const;
-const DELIMITERS = [',', ';', '\t', ' ', '=', "'", 'a', '\u3000', '\uFEFF', '\uD83D', '\uDE00'];
+const ORACLE_DELIMITERS = [',', ';', '\t', ' ', '=', "'", 'a', '\u3000'];
+const DELIMITERS = [...ORACLE_DELIMITERS, '\uFEFF', '\uD83D', '\uDE00'];
 const FIELD_ALPHABET = ['a', '1', ' ', ',', ';', '\t', '"', "'", '=', '\n', '\r', '\uFEFF', '\u3000', 'あ', '😀'];
 
 test(
-  'parse reads back the rows that stringify wrote',
+  'parse and csv-parse read back the rows that stringify wrote',
   () => {
     const random = createRandom(1);
     for (let i = 0; i < CASE_COUNT; i++) {
@@ -28,21 +29,9 @@ test(
       };
       const csv = stringify(rows, options);
       expect(parse(csv, { delimiter, skipEmptyLines: random.pick([true, false]) }), JSON.stringify(csv)).toEqual(rows);
-    }
-  },
-  TIMEOUT_MS
-);
-
-test(
-  'csv-parse reads back the rows that stringify wrote',
-  () => {
-    const random = createRandom(4);
-    for (let i = 0; i < CASE_COUNT; i++) {
-      const rows = [Array.from({ length: 1 + random.integer(3) }, () => random.text(FIELD_ALPHABET, 4))];
-      const recordDelimiter = random.pick(RECORD_DELIMITERS);
-      const csv = stringify(rows, { recordDelimiter });
+      if (!ORACLE_DELIMITERS.includes(delimiter)) continue;
       expect(
-        parseWithOracle(csv, { bom: true, record_delimiter: [...RECORD_DELIMITERS] }),
+        parseWithOracle(csv, { bom: true, delimiter, record_delimiter: [...RECORD_DELIMITERS] }),
         JSON.stringify(csv)
       ).toEqual(rows);
     }

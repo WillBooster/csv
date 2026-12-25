@@ -1,7 +1,8 @@
-import { assertDelimiter } from './delimiter.js';
+import { assertDelimiter, assertFlags } from './options.js';
 
 const BYTE_ORDER_MARK = '\uFEFF';
-const CHUNK_LENGTH = 8192;
+const MAX_CHUNK_LENGTH = 8192;
+const MAX_LENGTH_IN_CHUNK = 1024;
 const MAX_NAME_LENGTH_IN_MESSAGE = 100;
 
 export interface ParseOptions {
@@ -57,7 +58,8 @@ export function parse(
   options: ParseOptions & { columns?: boolean | readonly string[] } = {}
 ): string[][] | Partial<Record<string, string>>[] {
   if (typeof input !== 'string') throw new TypeError('The input must be a string.');
-  const { columns = false, relaxColumnCount = false, skipEmptyLines = false } = options;
+  const { columns = false, relaxColumnCount = false, skipEmptyLines = false, trim = false } = options;
+  assertFlags({ relaxColumnCount, skipEmptyLines, trim });
   assertColumns(columns);
   let expectedCount = Array.isArray(columns) ? columns.length : undefined;
   let toRecord = Array.isArray(columns) ? createRecordFactory(columns, (message) => new TypeError(message)) : undefined;
@@ -87,7 +89,7 @@ export function parse(
 }
 
 function assertColumns(columns: unknown): void {
-  if (columns && columns !== true && !Array.isArray(columns)) {
+  if (typeof columns !== 'boolean' && !Array.isArray(columns)) {
     throw new TypeError('`columns` must be a boolean or an array of names.');
   }
 }
@@ -97,7 +99,7 @@ function createRecordFactory(
   createNameError: (message: string) => Error
 ): (fields: readonly string[], fieldCount: number) => Record<string, string> {
   assertUniqueNames(names, createNameError);
-  if (names.some((name) => name in Object.prototype)) {
+  if (!names.every(isAssignable)) {
     // Assignment would call the inherited setter of `__proto__`, and throw for every name if Object.prototype is frozen.
     return (fields, fieldCount) =>
       Object.fromEntries(names.slice(0, fieldCount).map((name, i) => [name, fields[i] as string]));
@@ -110,6 +112,10 @@ function createRecordFactory(
     }
     return record;
   };
+}
+
+function isAssignable(name: string): boolean {
+  return Object.getOwnPropertyDescriptor(Object.prototype, name)?.writable ?? !(name in Object.prototype);
 }
 
 function assertUniqueNames(names: readonly string[], createNameError: (message: string) => Error): void {
@@ -145,9 +151,11 @@ class RowReader {
   private nextQuote = -1;
   private nextLf = -1;
   private nextCr = -1;
-  private chunk: string;
+  private chunk = '';
   private chunkStart = 0;
-  private chunkEnd: number;
+  private chunkEnd = 0;
+  /** The number of characters of the chunk that fields refer to. */
+  private usedLength = MAX_CHUNK_LENGTH;
 
   constructor(input: string, { delimiter = ',', trim = false }: ParseOptions) {
     assertDelimiter(delimiter);
@@ -155,8 +163,6 @@ class RowReader {
     this.delimiter = delimiter;
     this.trim = trim;
     this.position = input.startsWith(BYTE_ORDER_MARK) ? 1 : 0;
-    this.chunk = input;
-    this.chunkEnd = input.length <= CHUNK_LENGTH ? input.length : 0;
   }
 
   /** Returns the number of fields. */
@@ -185,8 +191,10 @@ class RowReader {
       throw createError(this.input, this.nextQuote, 'Unexpected quote in an unquoted field');
     }
     this.position = end;
-    const text = this.copy(start, end);
-    return this.trim ? text.trimEnd() : text;
+    if (!this.trim) return this.copy(start, end);
+    let textEnd = end;
+    while (textEnd > start && this.input.charAt(textEnd - 1).trim() === '') textEnd--;
+    return this.copy(start, textEnd);
   }
 
   private readQuotedField(openingQuote: number): string {
@@ -204,8 +212,12 @@ class RowReader {
       throw createError(input, end, 'Unexpected character after a closing quote');
     }
     this.position = end;
-    const text = this.copy(openingQuote + 1, closingQuote);
-    return hasEscape ? text.replaceAll('""', '"') : text;
+    if (!hasEscape) return this.copy(openingQuote + 1, closingQuote);
+    // `replaceAll` would return a string that refers to its parts in V8, and so to the input.
+    return input
+      .slice(openingQuote + 1, closingQuote)
+      .split('""')
+      .join('"');
   }
 
   /** Returns the position of the next delimiter, line break, or end of the input. */
@@ -237,18 +249,27 @@ class RowReader {
 
   /**
    * Returns a part of the input. Engines represent a substring as a reference to the original string, so a substring
-   * of the input would keep all of it in memory. This one refers to a copied chunk instead, unless the input is no
-   * longer than a chunk.
+   * of the input would keep all of it in memory. This one refers to a copied chunk instead, or is a copy if it is long.
    */
   private copy(start: number, end: number): string {
+    const length = end - start;
+    if (length > MAX_LENGTH_IN_CHUNK) return copyText(this.input, start, end);
     if (end > this.chunkEnd) {
+      // The rest of the last chunk was no field, and neither may be that of this one, so it is at most twice as long.
+      const chunkLength = Math.min(Math.max(length, this.usedLength * 2), MAX_CHUNK_LENGTH);
       this.chunkStart = start;
-      this.chunkEnd = Math.max(end, start + CHUNK_LENGTH);
-      // Joining two strings copies them, whereas `+` may only refer to them.
-      this.chunk = [this.input.slice(start, start + 1), this.input.slice(start + 1, this.chunkEnd)].join('');
+      this.chunkEnd = start + chunkLength;
+      this.chunk = copyText(this.input, start, this.chunkEnd);
+      this.usedLength = 0;
     }
+    this.usedLength += length;
     return this.chunk.slice(start - this.chunkStart, end - this.chunkStart);
   }
+}
+
+function copyText(text: string, start: number, end: number): string {
+  // Joining two strings copies them, whereas `+` may only refer to them.
+  return [text.slice(start, start + 1), text.slice(start + 1, end)].join('');
 }
 
 function createError(input: string, position: number, message: string): CsvParseError {

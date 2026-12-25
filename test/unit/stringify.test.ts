@@ -34,8 +34,12 @@ test('writes the holes of sparse arrays as empty fields', () => {
   expect(stringify([new Array<string>(1), Object.assign([], { 0: 'a', 2: 'b' })])).toBe('""\na,,b\n');
 });
 
-test('writes dates of other realms', () => {
-  expect(stringify([[vm.runInNewContext('new Date(0)') as Date]])).toBe('1970-01-01T00:00:00.000Z\n');
+test('writes dates of other realms and with another tag', () => {
+  class TaggedDate extends Date {
+    readonly [Symbol.toStringTag] = 'TaggedDate';
+  }
+  const dates = [vm.runInNewContext('new Date(0)') as Date, new TaggedDate(0)];
+  expect(stringify([dates])).toBe('1970-01-01T00:00:00.000Z,1970-01-01T00:00:00.000Z\n');
 });
 
 test('does not start with a delimiter that would be read as a byte order mark', () => {
@@ -50,6 +54,9 @@ test.each<[string, unknown, object?]>([
   ['data that is not an array', new Set([['a']])],
   ['an unknown record delimiter', [['a']], { recordDelimiter: 'windows' }],
   ['a column without a header name', [{ a: 1 }], { columns: [{ key: 'a' }] }],
+  ['a hole in the columns', [{ a: 1 }], { columns: Object.assign([], { 1: 'a' }) }],
+  ['a flag that is not a boolean', [['a']], { bom: 'false' }],
+  ['an object with the tag of a date', [[{ [Symbol.toStringTag]: 'Date', toISOString: () => 'a' }]]],
 ])('rejects %s', (_, data, options) => {
   expect(() => stringify(data as string[][], options)).toThrow(TypeError);
 });

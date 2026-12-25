@@ -39,16 +39,11 @@ test.each(['node', 'bun'])('the published package runs in %s as ESM and CommonJS
   expect(run(runtime, ['main.cjs'], consumerDirPath)).toBe(PROGRAM_OUTPUT);
 });
 
-test.each([
-  ['node', ['--expose-gc']],
-  ['bun', ['--expose-gc']],
-])('a field does not keep the parsed input in memory in %s', (runtime, runtimeArguments) => {
+test.each(['node', 'bun'])('results hold little more than their own text in memory in %s', (runtime) => {
   fs.writeFileSync(
     path.join(consumerDirPath, 'memory.mjs'),
     `import { parse } from '@willbooster/csv';
 
-const rowCount = 100_000;
-const fields = [];
 const getUsedMegabytes = async () => {
   for (let i = 0; i < 3; i++) {
     await new Promise((resolve) => setTimeout(resolve, 10));
@@ -58,22 +53,29 @@ const getUsedMegabytes = async () => {
   const { extraMemorySize, heapSize } = (await import('bun:jsc')).heapStats();
   return (heapSize + extraMemorySize) / 1e6;
 };
-const keepField = (i) => {
-  const input = Array.from({ length: rowCount }, (_, j) => \`\${i},a field longer than a few characters \${j}\`).join('\\n');
-  fields.push(parse(input)[rowCount / 2][1]);
+const createCsv = (rowCount, createRow) => Array.from({ length: rowCount }, (_, i) => createRow(i)).join('\\n');
+const cases = {
+  oneOfManyFields: (i) => parse(createCsv(100_000, (j) => i + ',a field longer than a few characters ' + j))[50_000][1],
+  oneRowOfFile: (i) => parse(createCsv(100_000, (j) => i + ',a field longer than a few characters ' + j).slice(0, 40)),
+  paddedField: (i) => parse(String(i).padEnd(30, 'a') + ' '.repeat(4_000_000), { trim: true }),
+  longAndShortFields: (i) => parse(createCsv(100, (j) => String(i).padEnd(36, '0') + ',' + String(j).padEnd(8200, 'a'))),
+  escapedQuotes: (i) => parse(createCsv(1000, (j) => '"' + '""a"",'.repeat(100) + i + j + '"')),
 };
-keepField(0);
-const before = await getUsedMegabytes();
-for (let i = 1; i <= 5; i++) keepField(i);
-const after = await getUsedMegabytes();
-process.stdout.write(JSON.stringify({ fieldCount: fields.length, megabytes: after - before }));
+const megabytes = {};
+for (const [name, run] of Object.entries(cases)) {
+  const results = [run(0)];
+  const before = await getUsedMegabytes();
+  for (let i = 1; i <= 5; i++) results.push(run(i));
+  megabytes[name] = (await getUsedMegabytes()) - before;
+  if (results.length !== 6) throw new Error('The results must stay alive.');
+}
+process.stdout.write(JSON.stringify(megabytes));
 `
   );
-  const { megabytes } = JSON.parse(run(runtime, [...runtimeArguments, 'memory.mjs'], consumerDirPath)) as {
-    megabytes: number;
-  };
-  // The inputs hold more than 20 MB.
-  expect(megabytes).toBeLessThan(2);
+  const megabytes = JSON.parse(run(runtime, ['--expose-gc', 'memory.mjs'], consumerDirPath)) as Record<string, number>;
+  // Bun holds strings joined from the input in two bytes per character. The inputs or intermediate strings hold more.
+  expect(Object.entries(megabytes).filter(([, megabyte]) => megabyte > 10)).toEqual([]);
+  expect(megabytes.oneOfManyFields).toBeLessThan(2);
 });
 
 test('the published types infer the results and reject unsupported values', () => {

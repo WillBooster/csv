@@ -101,8 +101,9 @@ try {
 - Fields containing a quote, the delimiter, CR, or LF are quoted, whatever `recordDelimiter` is.
 - A row with a single empty field is written as `""` to tell it from an empty line. A row without fields (`[]`) is an
   empty line, which `parse` reads as a row with one empty field or skips.
-- `Object.keys` lists integer-like keys such as `2026` first, in ascending order. Pass `columns` to choose another order.
-- Records without any key write nothing.
+- Without `columns`, the keys come in the order in which the records first have them. `Object.keys` lists array indices
+  such as `2026` before the other keys of a record. Pass `columns` to choose another order.
+- Every record is a row, and a missing value is an empty field. Without any column, nothing is written.
 - Repeated header names are written as they are, but `parse` rejects them with `columns: true`.
 - Invalid options, other values, and data mixing rows and records throw `TypeError`. An output longer than the maximum
   string length of the engine throws `RangeError`.
