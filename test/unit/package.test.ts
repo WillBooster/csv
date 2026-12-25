@@ -22,6 +22,8 @@ beforeAll(() => {
   const packageDirPath = path.join(consumerDirPath, 'node_modules/@willbooster/csv');
   fs.rmSync(consumerDirPath, { force: true, recursive: true });
   fs.mkdirSync(packageDirPath, { recursive: true });
+  // Without its own package scope, this directory would resolve the package name to the repository itself.
+  fs.writeFileSync(path.join(consumerDirPath, 'package.json'), '{"type":"module"}');
   run('bun', ['run', 'build'], rootDirPath);
   run('bun', ['pm', 'pack', '--ignore-scripts', '--filename', path.join(consumerDirPath, 'package.tgz')], rootDirPath);
   run('tar', ['-xzf', 'package.tgz', '-C', packageDirPath, '--strip-components=1'], consumerDirPath);
