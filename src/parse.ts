@@ -345,17 +345,19 @@ class RowReader {
 
   private findLastFieldEnd(text: string, startsInQuotes: boolean): number {
     const end = this.chunkStart + text.length;
+    let lastQuote = -1;
     if (startsInQuotes || this.nextQuote < end) {
-      const openingQuote = this.findLastOpenQuote(text, startsInQuotes);
+      lastQuote = text.lastIndexOf('"');
+      const openingQuote = this.findLastOpenQuote(text, lastQuote, startsInQuotes);
       if (openingQuote !== undefined) return openingQuote;
     }
     const lastCr = this.nextCr < end ? text.lastIndexOf('\r') : -1;
-    return Math.max(text.lastIndexOf(this.delimiter), text.lastIndexOf('\n'), lastCr);
+    // A delimiter or line break before the last closing quote belongs to that field.
+    return Math.max(text.lastIndexOf(this.delimiter), text.lastIndexOf('\n'), lastCr, lastQuote + 1);
   }
 
   /** Returns the position of the opening quote of the field that `text` ends in, or -1 if it is before `text`. */
-  private findLastOpenQuote(text: string, startsInQuotes: boolean): number | undefined {
-    const lastQuote = text.lastIndexOf('"');
+  private findLastOpenQuote(text: string, lastQuote: number, startsInQuotes: boolean): number | undefined {
     // Following all quotes is slow, and one between a field end and other text can only be the opening or closing one.
     if (!this.trim && lastQuote > 0 && lastQuote < text.length - 1 && text.charCodeAt(lastQuote - 1) !== QUOTE) {
       const isAfterFieldEnd = this.isFieldEnd(text.charCodeAt(lastQuote - 1));
@@ -366,7 +368,7 @@ class RowReader {
     let openingQuote = startsInQuotes ? -1 : undefined;
     for (let quote = text.indexOf('"'); quote !== -1; quote = text.indexOf('"', quote + 1)) {
       if (openingQuote === undefined) openingQuote = quote;
-      else if (text.charCodeAt(quote + 1) === QUOTE) quote++;
+      else if (this.input.charCodeAt(this.chunkStart + quote + 1) === QUOTE) quote++;
       else openingQuote = undefined;
     }
     return openingQuote;
