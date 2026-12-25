@@ -66,9 +66,14 @@ export function parse(
   assertFlag('skipEmptyLines', skipEmptyLines);
   assertFlag('trim', trim);
   assertColumns(givenColumns);
-  const columns = Array.isArray(givenColumns) ? copyArray(givenColumns, assertName) : givenColumns;
+  const columns = Array.isArray(givenColumns)
+    ? copyArray(
+        givenColumns,
+        createNameCheck((message) => new TypeError(message))
+      )
+    : givenColumns;
   let expectedCount = Array.isArray(columns) ? columns.length : undefined;
-  let toRecord = Array.isArray(columns) ? createRecordFactory(columns, (message) => new TypeError(message)) : undefined;
+  let toRecord = Array.isArray(columns) ? createRecordFactory(columns) : undefined;
 
   const reader = new RowReader(input, options);
   if (Array.isArray(columns)) reader.maxFieldCount = Math.max(columns.length, 1);
@@ -90,7 +95,12 @@ export function parse(
     // The copy has no spare capacity, unlike an array that grew field by field.
     const fields = reader.fields.slice(0, count);
     if (columns) {
-      toRecord = createRecordFactory(fields, (message) => createError(input, start, message));
+      toRecord = createRecordFactory(
+        copyArray(
+          fields,
+          createNameCheck((message) => createError(input, start, message))
+        )
+      );
       reader.maxFieldCount = count;
     } else {
       rows.push(fields);
@@ -105,16 +115,23 @@ function assertColumns(columns: unknown): void {
   }
 }
 
-function assertName(name: unknown): string {
-  if (typeof name !== 'string') throw new TypeError('A column name must be a string');
-  return name;
+function createNameCheck(createNameError: (message: string) => Error): (name: unknown) => string {
+  const seen = new Set<string>();
+  return (name) => {
+    if (typeof name !== 'string') throw createNameError('A column name must be a string');
+    if (seen.has(name)) {
+      const shownName =
+        name.length > MAX_NAME_LENGTH_IN_MESSAGE ? `${name.slice(0, MAX_NAME_LENGTH_IN_MESSAGE)}…` : name;
+      throw createNameError(`The column name ${JSON.stringify(shownName)} is duplicated`);
+    }
+    seen.add(name);
+    return name;
+  };
 }
 
 function createRecordFactory(
-  names: readonly string[],
-  createNameError: (message: string) => Error
+  names: readonly string[]
 ): (fields: readonly string[], fieldCount: number) => Record<string, string> {
-  assertUniqueNames(names, createNameError);
   if (!names.every(isAssignable)) {
     // Assignment would call the inherited setter of `__proto__`, and throw for every name if Object.prototype is frozen.
     return (fields, fieldCount) =>
@@ -132,18 +149,6 @@ function createRecordFactory(
 
 function isAssignable(name: string): boolean {
   return Object.getOwnPropertyDescriptor(Object.prototype, name)?.writable ?? !(name in Object.prototype);
-}
-
-function assertUniqueNames(names: readonly string[], createNameError: (message: string) => Error): void {
-  const seen = new Set<string>();
-  for (const name of names) {
-    if (seen.has(name)) {
-      const shownName =
-        name.length > MAX_NAME_LENGTH_IN_MESSAGE ? `${name.slice(0, MAX_NAME_LENGTH_IN_MESSAGE)}…` : name;
-      throw createNameError(`The column name ${JSON.stringify(shownName)} is duplicated`);
-    }
-    seen.add(name);
-  }
 }
 
 // oxlint-disable unicorn/prefer-code-point -- A delimiter may be half of a surrogate pair.
