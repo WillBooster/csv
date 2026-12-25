@@ -137,7 +137,7 @@ function createRecordFactory(
   names: readonly string[]
 ): (fields: readonly string[], fieldCount: number) => Record<string, string> {
   if (!names.every(isAssignable)) {
-    // Assignment would call the inherited setter of `__proto__`, and throw for every name if Object.prototype is frozen.
+    // Assignment would call the inherited setter of `__proto__`, and throw for names of read-only inherited properties.
     return (fields, fieldCount) =>
       Object.fromEntries(names.slice(0, fieldCount).map((name, i) => [name, fields[i] as string]));
   }
