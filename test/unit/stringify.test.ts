@@ -174,6 +174,13 @@ test('getters of a column do not change which columns are written', () => {
   expect(stringify([{ id: 1, name: 'a', note: 'b' }], { columns })).toBe('ID,name\n1,a\n');
 });
 
+test('each given record is read once', () => {
+  let readCount = 0;
+  const records = Object.defineProperty([{ id: 1 }], 1, { get: () => ({ id: ++readCount }) });
+  expect(stringify(records, { columns: ['id'] })).toBe('id\n1\n1\n');
+  expect(readCount).toBe(1);
+});
+
 test('records that getters append are written', () => {
   const records: { id: number }[] = [
     {
