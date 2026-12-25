@@ -184,11 +184,11 @@ test('subclasses of arrays name columns by their elements', () => {
   expect(() => parse('1,2', { columns: new FrozenColumns('a', 'a') })).toThrow(TypeError);
 });
 
-test('long fields with an escaped quote among short fields have their own text', () => {
+test('long fields with an escaped quote among other fields have their own text', () => {
   const rows = Array.from({ length: 300 }, (_, i) => [
-    `id${i}`,
+    ...['a', 'b', 'c'].map((name) => `${i}${name}`.padEnd(100, name)),
     `${i}: ${'left '.repeat(20)}"${' right'.repeat(20)} ${i}`,
   ]);
-  const csv = rows.map(([id, text]) => `${id},"${text?.replace('"', '""')}"`).join('\n');
+  const csv = rows.map((row) => `${row.slice(0, 3).join(',')},"${row[3]?.replace('"', '""')}"`).join('\n');
   expect(parse(csv)).toEqual(rows);
 });
