@@ -173,8 +173,8 @@ function createRecordReader(
     throw new TypeError('`columns` must be an array.');
   }
   // Getters of a column may change the other ones.
-  const givenOrAllColumns = copyArray(givenColumns ?? collectKeys(records), assertColumn);
-  const columns = givenOrAllColumns.map((column) => normalizeColumn(column));
+  const columnsOrKeys = givenColumns ? copyArray(givenColumns, assertColumn) : collectKeys(records);
+  const columns = columnsOrKeys.map((column) => normalizeColumn(column));
   if (columns.length === 0) return { items: [], toRow: assertRow };
 
   return {
