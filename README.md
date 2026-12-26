@@ -55,28 +55,35 @@ stringify([{ id: 1, name: 'Alice', age: 20 }], { columns: ['name', { key: 'id', 
 // 'name,ID\nAlice,1\n'
 
 try {
-  parse('id,name\n1,"Alice');
+  parse('id,name\n1,"A\nB"\n2,"Alice');
 } catch (error) {
-  if (error instanceof CsvParseError) console.error(error.line, error.column); // 2 3
+  if (error instanceof CsvParseError) {
+    console.error(error.line, error.column); // 4 3
+    console.error(error.record, error.field); // 3 2
+  }
 }
 ```
 
 ### `parse(input, options?)`
 
-| Option             | Default | Description                                                                                                                                    |
-| ------------------ | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `columns`          | `false` | `true` returns records named by the first row. A list of names returns records too, and reads every row as data.                               |
-| `delimiter`        | `','`   | One character (UTF-16 code unit) other than `"`, CR, and LF.                                                                                   |
-| `relaxColumnCount` | `false` | Accepts rows whose number of fields differs from the first row or `columns`. Records then lack the missing columns and drop the excess fields. |
-| `skipEmptyLines`   | `false` | Skips lines without any character or, with `trim`, with whitespace only. Otherwise, an empty line is a row with one empty field.               |
-| `trim`             | `false` | Removes the whitespace that `String.prototype.trim` removes around fields, but not inside quotes.                                              |
+| Option             | Default | Description                                                                                                                      |
+| ------------------ | ------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `columns`          | `false` | `true` returns records named by the first row. A list of names returns records too, and reads every row as data.                 |
+| `delimiter`        | `','`   | One character (UTF-16 code unit) other than `"`, CR, and LF.                                                                     |
+| `recordDelimiter`  | `'any'` | Accepts mixed line endings. Set to `'\n'`, `'\r\n'`, or `'\r'` to recognize only that sequence outside quotes.                   |
+| `relaxColumnCount` | `false` | Allows varying row lengths. Records omit missing columns and reject excess fields. Use rows to keep every field.                 |
+| `skipEmptyLines`   | `false` | Skips lines without any character or, with `trim`, with whitespace only. Otherwise, an empty line is a row with one empty field. |
+| `trim`             | `false` | Removes the whitespace that `String.prototype.trim` removes around fields, but not inside quotes.                                |
 
 - Every field is a string.
 - A leading byte order mark is ignored.
 - Duplicate column names throw an error, since a record would silently lose a column. Parse such input into rows, or drop
   the header row and pass unique names as `columns`.
 - A column can have any name, including `__proto__`. Records are plain objects that own exactly their columns.
-- Invalid input throws `CsvParseError`, whose `line` and `column` start from 1. Invalid options throw `TypeError`.
+- Invalid options throw `TypeError`. Invalid input throws `CsvParseError` with four positions starting at 1.
+  `line` and `column` locate the syntax error in the text, or the row start for column count and duplicate name errors.
+  `record` counts the header and skipped blank rows. Line breaks within fields stay in the same record.
+  `field` points to the offending field, including the first missing or excess field or the repeated name.
 
 ### `stringify(data, options?)`
 
@@ -130,15 +137,15 @@ programs read back. It lowers the risk but cannot cover every spreadsheet and im
 
 ### From csv-parse
 
-| csv-parse                          | @willbooster/csv                                                 |
-| ---------------------------------- | ---------------------------------------------------------------- |
-| `import ... from 'csv-parse/sync'` | `import { parse } from '@willbooster/csv'`                       |
-| `Buffer` input                     | Decode it to a string first                                      |
-| `bom: true`                        | Always on                                                        |
-| `relax_column_count`               | `relaxColumnCount`                                               |
-| `skip_empty_lines`                 | `skipEmptyLines`                                                 |
-| `record_delimiter`                 | Not needed: every kind of line break ends a row, even when mixed |
-| `cast`, `from_line`, `on_record`   | Use `map`, `slice`, or `filter`                                  |
+| csv-parse                          | @willbooster/csv                                          |
+| ---------------------------------- | --------------------------------------------------------- |
+| `import ... from 'csv-parse/sync'` | `import { parse } from '@willbooster/csv'`                |
+| `Buffer` input                     | Decode it to a string first                               |
+| `bom: true`                        | Always on                                                 |
+| `relax_column_count`               | `relaxColumnCount`                                        |
+| `skip_empty_lines`                 | `skipEmptyLines`                                          |
+| `record_delimiter`                 | `recordDelimiter` for LF, CRLF or CR. Defaults to `'any'` |
+| `cast`, `from_line`, `on_record`   | Use `map`, `slice`, or `filter`                           |
 
 - Duplicate column names throw instead of keeping the last column.
 - With `trim`, a last line holding only whitespace is an empty line even without a line break after it, so it is a row

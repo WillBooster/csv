@@ -23,7 +23,7 @@ test.each([{}, comments])('reads and writes hash fields with %j', (options) => {
 
 test('validates hash rows after a BOM and reports the offending line', () => {
   expect(() => parse('\uFEFF#id,name\r\n#1', comments)).toThrow(
-    new CsvParseError('Expected 2 fields but found 1', 2, 1)
+    new CsvParseError('Expected 2 fields but found 1', 2, 1, 2, 2)
   );
 });
 
