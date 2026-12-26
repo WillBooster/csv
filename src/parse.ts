@@ -66,7 +66,6 @@ export function parse<const Name extends string>(
   options: ParseOptions & { columns: true | readonly Name[] }
 ): Partial<Record<Name, string>>[];
 // code-gauge-allow functionCognitiveComplexity -- Keep header detection and column count validation in one pass.
-// code-gauge-allow functionNcss -- Splitting the row loop would spread its mutable header state across functions.
 export function parse(
   input: string,
   options: ParseOptions & { columns?: boolean | readonly string[] } = {}
@@ -77,7 +76,6 @@ export function parse(
   let toRecord = Array.isArray(columns) ? createRecordFactory(columns) : undefined;
 
   const reader = new RowReader(input, delimiter, trim, recordDelimiter);
-  if (Array.isArray(columns)) reader.maxFieldCount = Math.max(columns.length, 1);
   const rows: string[][] = [];
   const records: Record<string, string>[] = [];
   while (reader.position < input.length) {
@@ -102,7 +100,6 @@ export function parse(
         const checkName = createNameCheck((message, field) => reader.error(start, field, message));
         for (const name of fields) checkName(name);
         toRecord = createRecordFactory(fields);
-        reader.maxFieldCount = count;
         continue;
       }
       rows.push(fields);
@@ -196,8 +193,6 @@ class RowReader {
   position: number;
   /** Starts with the fields of the last row. Reused for every row, so it may end with fields of earlier rows. */
   readonly fields: string[] = [];
-  /** Further fields are checked and counted without storing them. Must be positive to detect empty lines. */
-  maxFieldCount = Number.POSITIVE_INFINITY;
 
   private readonly input: string;
   private readonly delimiter: string;
@@ -209,7 +204,6 @@ class RowReader {
   private nextQuote = -1;
   private nextRecord = -1;
   private nextCr = -1;
-  private isDiscarded = false;
   private chunk = '';
   private chunkStart = 0;
   private chunkEnd = 0;
@@ -250,9 +244,9 @@ class RowReader {
       position++;
       if (trim) position = this.skipWhitespace(position);
       isQuoted = input.charCodeAt(position) === QUOTE;
-      this.isDiscarded = count >= this.maxFieldCount;
-      const field = isQuoted ? this.readQuotedField(position, count + 1) : this.readUnquotedField(position, count + 1);
-      if (!this.isDiscarded) fields[count] = field;
+      fields[count] = isQuoted
+        ? this.readQuotedField(position, count + 1)
+        : this.readUnquotedField(position, count + 1);
       count++;
       position = this.position;
     } while (input.charCodeAt(position) === this.delimiterCode);
@@ -270,7 +264,7 @@ class RowReader {
     }
     if (this.isFieldEnd(start + 1)) {
       this.position = start + 1;
-      return this.isDiscarded ? '' : this.input.charAt(start);
+      return this.input.charAt(start);
     }
     const end = this.findFieldEnd(start);
     if (this.nextQuote < start) this.nextQuote = this.findFrom('"', start);
@@ -278,7 +272,6 @@ class RowReader {
       throw this.error(this.nextQuote, field, 'Unexpected quote in an unquoted field');
     }
     this.position = end;
-    if (this.isDiscarded) return '';
     if (!this.trim) return this.copy(start, end);
     // The result refers to the whitespace too, which is no more than even the shortest chunk may hold for nothing.
     if (end - start <= MIN_CHUNK_LENGTH) return this.copy(start, end).trimEnd();
@@ -300,7 +293,6 @@ class RowReader {
       throw this.error(end, field, 'Unexpected character after a closing quote');
     }
     this.position = end;
-    if (this.isDiscarded) return '';
     if (escapeCount === 0) return this.copy(openingQuote + 1, closingQuote);
     // Engines may return the only part that is not empty as it is.
     if (escapeCount === 1 && input.charCodeAt(closingQuote - 1) === QUOTE)
