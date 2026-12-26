@@ -80,7 +80,7 @@ export function parse(
   const records: Record<string, string>[] = [];
   while (reader.position < input.length) {
     const start = reader.position;
-    const count = reader.readRow(skipEmptyLines);
+    const count = reader.readRow(skipEmptyLines, toRecord ? expectedCount : undefined);
     if (count === 0) continue;
 
     expectedCount ??= count;
@@ -234,29 +234,33 @@ class RowReader {
     return new CsvParseError(message, line, position - lineStart + 1, record, field);
   }
 
-  readRow(skipEmptyLines: boolean): number {
+  readRow(skipEmptyLines: boolean, limit = Number.POSITIVE_INFINITY): number {
     this.record++;
     const { fields, input, trim } = this;
     let count = 0;
-    let isQuoted: boolean;
+    let fieldStart: number;
     let position = this.position - 1;
     do {
       position++;
       if (trim) position = this.skipWhitespace(position);
-      isQuoted = input.charCodeAt(position) === QUOTE;
-      fields[count] = isQuoted
-        ? this.readQuotedField(position, count + 1)
-        : this.readUnquotedField(position, count + 1);
+      fieldStart = position;
+      // Validate the entire row without copying potentially large values that cannot fit the named record.
+      const keep = count < limit;
+      const value =
+        input.charCodeAt(position) === QUOTE
+          ? this.readQuotedField(position, count + 1, keep)
+          : this.readUnquotedField(position, count + 1, keep);
+      if (keep) fields[count] = value;
       count++;
       position = this.position;
     } while (input.charCodeAt(position) === this.delimiterCode);
 
     this.position +=
       this.recordDelimiter === 'any' ? (input.startsWith('\r\n', position) ? 2 : 1) : this.recordDelimiter.length;
-    return skipEmptyLines && count === 1 && !isQuoted && fields[0] === '' ? 0 : count;
+    return skipEmptyLines && count === 1 && position === fieldStart ? 0 : count;
   }
 
-  private readUnquotedField(start: number, field: number): string {
+  private readUnquotedField(start: number, field: number, keep: boolean): string {
     // Rows often have many fields without any or with one character, for which the searches below would be slow.
     if (this.isFieldEnd(start)) {
       this.position = start;
@@ -264,7 +268,7 @@ class RowReader {
     }
     if (this.isFieldEnd(start + 1)) {
       this.position = start + 1;
-      return this.input.charAt(start);
+      return keep ? this.input.charAt(start) : '';
     }
     const end = this.findFieldEnd(start);
     if (this.nextQuote < start) this.nextQuote = this.findFrom('"', start);
@@ -272,13 +276,14 @@ class RowReader {
       throw this.error(this.nextQuote, field, 'Unexpected quote in an unquoted field');
     }
     this.position = end;
+    if (!keep) return '';
     if (!this.trim) return this.copy(start, end);
     // The result refers to the whitespace too, which is no more than even the shortest chunk may hold for nothing.
     if (end - start <= MIN_CHUNK_LENGTH) return this.copy(start, end).trimEnd();
     return this.copy(start, start + this.input.slice(start, end).trimEnd().length);
   }
 
-  private readQuotedField(openingQuote: number, field: number): string {
+  private readQuotedField(openingQuote: number, field: number, keep: boolean): string {
     const { input } = this;
     let escapeCount = 0;
     let closingQuote = input.indexOf('"', openingQuote + 1);
@@ -293,6 +298,7 @@ class RowReader {
       throw this.error(end, field, 'Unexpected character after a closing quote');
     }
     this.position = end;
+    if (!keep) return '';
     if (escapeCount === 0) return this.copy(openingQuote + 1, closingQuote);
     // Engines may return the only part that is not empty as it is.
     if (escapeCount === 1 && input.charCodeAt(closingQuote - 1) === QUOTE)

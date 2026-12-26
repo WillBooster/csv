@@ -108,6 +108,7 @@ describe('malformed input', () => {
     ['a,\rb,q"u', 2, 4, 1, 3, { recordDelimiter: '\n' }],
     ['"a\r\nb",c\r"d"e', 3, 4, 2, 1],
     ['a,b\n"1\n",2\n3\n', 4, 1, 3, 2],
+    ['a\n1,2,"x', 2, 5, 2, 3, { columns: true, relaxColumnCount: true }],
     ['a\n1,2,3', 2, 1, 2, 2, { columns: true, relaxColumnCount: true }],
     ['\na,b,a\n1,2,3', 2, 1, 2, 3, { columns: true, skipEmptyLines: true }],
   ])('reports physical and logical positions in %j', (input, line, column, record, field, options) => {
