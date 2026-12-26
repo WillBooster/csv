@@ -34,7 +34,7 @@ npm install @willbooster/csv
 ```
 
 ```ts
-import { CsvParseError, parse, stringify } from '@willbooster/csv';
+import { CsvParseError, parse, parseRows, stringify } from '@willbooster/csv';
 
 parse('id,name\n1,Alice\n');
 // [['id', 'name'], ['1', 'Alice']]
@@ -44,6 +44,9 @@ parse('id,name\n1,Alice\n', { columns: true });
 
 parse('1,Alice\n', { columns: ['id', 'name'] });
 // [{ id: '1', name: 'Alice' }]
+
+parseRows('id\n\n""\n3', { skipEmptyLines: true });
+// [{ record: 1, fields: ['id'] }, { record: 3, fields: [''] }, { record: 4, fields: ['3'] }]
 
 stringify([
   ['id', 'name'],
@@ -84,6 +87,12 @@ try {
   `line` and `column` locate the syntax error in the text, or the row start for column count and duplicate name errors.
   `record` counts the header and skipped blank rows. Line breaks within fields stay in the same record.
   `field` points to the offending field, including the first missing or excess field or the repeated name.
+
+### `parseRows(input, options?)`
+
+Returns a `ParsedRow[]` with each row's `fields` and its original `record` number, using the same numbering as
+`CsvParseError`. Use this to report validation errors after skipping blank rows. A quoted empty field still counts as
+data. Options match `parse` in row mode. Setting `columns` to `true` or a list throws `TypeError`.
 
 ### `stringify(data, options?)`
 
