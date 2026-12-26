@@ -57,6 +57,20 @@ for (const [reader, writer] of [[esm, cjs], [cjs, esm]]) {
   expect(run(runtime, ['mixed.mjs'], consumerDirPath)).toBe('# file\nid\n# row\n1\n# end\n'.repeat(2));
 });
 
+test('a browser bundle shares comments between both loaders', () => {
+  fs.writeFileSync(
+    path.join(consumerDirPath, 'browser.js'),
+    `import * as esm from '@willbooster/csv';
+const cjs = require('@willbooster/csv');
+const options = { comments: true };
+for (const [reader, writer] of [[esm, cjs], [cjs, esm]]) {
+  console.log(writer.stringify(reader.parse('# file\\n1', options), options));
+}`
+  );
+  run('bun', ['build', 'browser.js', '--target=browser', '--outfile=bundle.mjs'], consumerDirPath);
+  expect(run('node', ['bundle.mjs'], consumerDirPath)).toBe('# file\n1\n\n'.repeat(2));
+});
+
 test.each(['node', 'bun'])(
   'results hold little more than their own text in memory in %s',
   (runtime) => {
