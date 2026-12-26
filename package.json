@@ -26,6 +26,8 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
+      "module-sync": "./dist/index.js",
+      "bun": "./dist/index.js",
       "require": "./dist/index.cjs",
       "import": "./dist/index.js"
     }

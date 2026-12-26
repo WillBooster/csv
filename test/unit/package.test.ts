@@ -41,6 +41,20 @@ test.each(['node', 'bun'])('the published package runs in %s as ESM and CommonJS
   expect(run(runtime, ['main.cjs'], consumerDirPath)).toBe(PROGRAM_OUTPUT);
 });
 
+test.each(['node', 'bun'])('preserves comments across ESM and CommonJS in %s', (runtime) => {
+  fs.writeFileSync(
+    path.join(consumerDirPath, 'mixed.mjs'),
+    `import { createRequire } from 'node:module';
+import * as esm from '@willbooster/csv';
+const cjs = createRequire(import.meta.url)('@willbooster/csv');
+for (const [reader, writer] of [[esm, cjs], [cjs, esm]]) {
+  const data = reader.parse('# file\\nid\\n# row\\n1\\n# end', { comments: true, columns: true });
+  process.stdout.write(writer.stringify(data, { comments: true }));
+}`
+  );
+  expect(run(runtime, ['mixed.mjs'], consumerDirPath)).toBe('# file\nid\n# row\n1\n# end\n'.repeat(2));
+});
+
 test.each(['node', 'bun'])(
   'results hold little more than their own text in memory in %s',
   (runtime) => {
