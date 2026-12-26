@@ -28,6 +28,8 @@ export interface ParseOptions {
   trim?: boolean;
 }
 
+type CsvOptions = ParseOptions & { columns?: boolean | readonly string[] };
+
 /** Thrown when the input is not valid CSV under the given options. */
 export class CsvParseError extends Error {
   override readonly name = 'CsvParseError';
@@ -65,19 +67,35 @@ export function parse<const Name extends string>(
   input: string,
   options: ParseOptions & { columns: true | readonly Name[] }
 ): Partial<Record<Name, string>>[];
+export function parse(input: string, options: CsvOptions = {}): string[][] | Partial<Record<string, string>>[] {
+  return readCsv(input, options);
+}
+
+export interface ParsedRow {
+  /** 1-based record number including skipped empty lines, as in {@link CsvParseError.record}. */
+  record: number;
+  fields: string[];
+}
+
+/** Parses rows like {@link parse} with the original record number beside each row. */
+export function parseRows(input: string, options: ParseOptions & { columns?: false } = {}): ParsedRow[] {
+  return readCsv(input, options, true);
+}
+
+type CsvRow = ParsedRow | string[] | Partial<Record<string, string>>;
+
+function readCsv(input: string, options: CsvOptions): string[][] | Partial<Record<string, string>>[];
+function readCsv(input: string, options: CsvOptions, numbered: true): ParsedRow[];
 // code-gauge-allow functionCognitiveComplexity -- Keep header detection and column count validation in one pass.
-export function parse(
-  input: string,
-  options: ParseOptions & { columns?: boolean | readonly string[] } = {}
-): string[][] | Partial<Record<string, string>>[] {
+function readCsv(input: string, options: CsvOptions, numbered = false): CsvRow[] {
   if (typeof input !== 'string') throw new TypeError('The input must be a string.');
   const { columns, delimiter, recordDelimiter, relaxColumnCount, skipEmptyLines, trim } = normalizeOptions(options);
+  if (numbered && columns) throw new TypeError('parseRows does not accept named columns.');
   let expectedCount = Array.isArray(columns) ? columns.length : undefined;
   let toRecord = Array.isArray(columns) ? createRecordFactory(columns) : undefined;
 
   const reader = new RowReader(input, delimiter, trim, recordDelimiter);
-  const rows: string[][] = [];
-  const records: Record<string, string>[] = [];
+  const rows: CsvRow[] = [];
   while (reader.position < input.length) {
     const start = reader.position;
     const count = reader.readRow(skipEmptyLines, toRecord ? expectedCount : undefined);
@@ -92,7 +110,7 @@ export function parse(
       );
     }
     if (toRecord) {
-      records.push(toRecord(reader.fields, count));
+      rows.push(toRecord(reader.fields, count));
     } else {
       // The copy has no spare capacity, unlike an array that grew field by field.
       const fields = reader.fields.slice(0, count);
@@ -102,14 +120,14 @@ export function parse(
         toRecord = createRecordFactory(fields);
         continue;
       }
-      rows.push(fields);
+      rows.push(numbered ? { record: reader.record, fields } : fields);
     }
   }
-  return columns ? records : rows;
+  return rows;
 }
 
 function normalizeOptions(
-  options: ParseOptions & { columns?: boolean | readonly string[] }
+  options: CsvOptions
 ): Required<Omit<ParseOptions, 'comments'>> & { columns: boolean | readonly string[] } {
   assertOptions(options);
   const {
@@ -191,6 +209,7 @@ class RowReader {
   static readonly idleReader = new RowReader('', ',', false, 'any');
 
   position: number;
+  record = 0;
   /** Starts with the fields of the last row. Reused for every row, so it may end with fields of earlier rows. */
   readonly fields: string[] = [];
 
@@ -199,7 +218,6 @@ class RowReader {
   private readonly delimiterCode: number;
   private readonly trim: boolean;
   private readonly recordDelimiter: string;
-  private record = 0;
   private nextDelimiter = -1;
   private nextQuote = -1;
   private nextRecord = -1;

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import type { ParseOptions } from '../../src/index.js';
-import { CsvParseError, parse } from '../../src/index.js';
+import { CsvParseError, parse, parseRows } from '../../src/index.js';
 
 describe('rows', () => {
   test.each<[string, string, string[][], ParseOptions?]>([
@@ -47,6 +47,14 @@ describe('rows', () => {
   ])('reads %s', (_, input, expected, options) => {
     expect(parse(input, options)).toEqual(expected);
   });
+});
+
+test('numbered rows keep original record numbers through skipped lines and multiline fields', () => {
+  const csv = '\nname\r\n"one\ntwo"\n \t\r""\nthree,four';
+  const options = { relaxColumnCount: true, skipEmptyLines: true, trim: true };
+  const rows = parseRows(csv, options);
+  expect(rows.map(({ record }) => record)).toEqual([2, 3, 5, 6]);
+  expect(rows.map(({ fields }) => fields)).toEqual(parse(csv, options));
 });
 
 describe('records', () => {
