@@ -1,4 +1,3 @@
-import { type Comments, commentsByData } from './comments.js';
 import { assertDelimiter, assertFlag, assertOptions, copyArray, CR, isObject, LF, QUOTE } from './options.js';
 
 const BYTE_ORDER_MARK = '\uFEFF';
@@ -20,7 +19,7 @@ export type CsvColumnKey<T> = { [K in keyof T]-?: T[K] extends CsvValue ? K : ne
 export type CsvColumn<Key extends string = string> = Key | { key: Key; header: string };
 
 export interface StringifyOptions {
-  /** Emit comments from the original parsed array (copies lose them) and quote first fields starting with `#`. Defaults to `false`. */
+  /** @deprecated Ignored. A leading `#` is ordinary field data. */
   comments?: boolean;
   /** One UTF-16 code unit other than a double quote, CR, and LF. Defaults to `,`. */
   delimiter?: string;
@@ -43,7 +42,7 @@ interface RecordOptions {
 
 /**
  * Writes rows as they are, or records as the `columns` in that order below a header row. Without `columns`, a header
- * preserved by `comments` comes first, followed by remaining record keys in order of first appearance.
+ * row uses record keys in order of first appearance.
  *
  * @throws {TypeError} if an option is invalid, rows and records are mixed, or a value is not a {@link CsvValue}.
  *   An empty `columns` array writes no row and leaves the records unchecked.
@@ -63,35 +62,24 @@ export function stringify(
   options: StringifyOptions & RecordOptions & { columns?: readonly CsvColumn[] } = {}
 ): string {
   assertOptions(options);
-  const {
-    bom = false,
-    columns,
-    comments = false,
-    delimiter = ',',
-    header,
-    neutralizeFormulas = false,
-    recordDelimiter = '\n',
-  } = options;
+  const { bom = false, columns, delimiter = ',', header, neutralizeFormulas = false, recordDelimiter = '\n' } = options;
   if (!Array.isArray(data)) throw new TypeError('The data must be an array.');
   assertFlag('bom', bom);
-  assertFlag('comments', comments);
   if (header !== undefined) assertFlag('header', header);
   assertFlag('neutralizeFormulas', neutralizeFormulas);
   if (!['\n', '\r\n', '\r'].includes(recordDelimiter)) {
     throw new TypeError(String.raw`The record delimiter must be \n, \r\n, or \r.`);
   }
   assertDelimiter(delimiter);
-  const format = { comments, delimiter, neutralizeFormulas, recordDelimiter };
-  const notes = comments ? commentsByData.get(data) : undefined;
+  const format = { delimiter, neutralizeFormulas, recordDelimiter };
 
   const { headerRow, items, toRow } = Array.isArray(data[0])
     ? createRowReader(data, columns, header)
-    : createRecordReader(data, columns, header, notes?.header);
-  return joinRows(headerRow, items, toRow, format, bom ? [BYTE_ORDER_MARK] : [], notes);
+    : createRecordReader(data, columns, header);
+  return joinRows(headerRow, items, toRow, format, bom ? [BYTE_ORDER_MARK] : []);
 }
 
 interface FieldFormat {
-  comments: boolean;
   delimiter: string;
   neutralizeFormulas: boolean;
   recordDelimiter: string;
@@ -112,10 +100,8 @@ function joinRows(
   items: readonly unknown[],
   toRow: (item: unknown) => readonly unknown[],
   format: FieldFormat,
-  chunks: string[],
-  notes: Comments | undefined
+  chunks: string[]
 ): string {
-  if (notes) appendComments(chunks, notes.leading, format.recordDelimiter);
   const parts: string[] = [];
   let fieldCount = 0;
   if (headerRow) {
@@ -123,15 +109,7 @@ function joinRows(
     fieldCount = headerRow.length;
   }
   for (let i = 0; i < items.length; i++) {
-    const item = items[i];
-    const lines = notes?.before.get(item as object);
-    if (lines) {
-      if (parts.length > 0) pushChunk(chunks, parts, format);
-      parts.length = 0;
-      fieldCount = 0;
-      appendComments(chunks, lines, format.recordDelimiter);
-    }
-    const row = toRow(item);
+    const row = toRow(items[i]);
     const width = row.length;
     pushFields(chunks, parts, row, width, format);
     fieldCount += Math.max(width, 1);
@@ -142,12 +120,7 @@ function joinRows(
     }
   }
   if (parts.length > 0) pushChunk(chunks, parts, format);
-  if (notes) appendComments(chunks, notes.trailing, format.recordDelimiter);
   return chunks.join('');
-}
-
-function appendComments(chunks: string[], lines: readonly string[], recordDelimiter: string): void {
-  for (const line of lines) chunks.push(line, recordDelimiter);
 }
 
 /**
@@ -198,13 +171,8 @@ function pushFields(
 function formatFirstField(row: readonly unknown[], width: number, format: FieldFormat): string {
   const { delimiter } = format;
   const first = width > 0 ? formatField(row[0], format) : '';
-  if (format.comments && first.startsWith('#')) return `"${first}"`;
   // Quotes keep a single empty field from being an empty line, and a leading delimiter from being a byte order mark.
-  if (
-    first === '' &&
-    (width === 1 || (width > 1 && (delimiter === BYTE_ORDER_MARK || (format.comments && delimiter === '#'))))
-  )
-    return '""';
+  if (first === '' && (width === 1 || (width > 1 && delimiter === BYTE_ORDER_MARK))) return '""';
   return first;
 }
 
@@ -227,13 +195,12 @@ function assertRow(row: unknown): readonly unknown[] {
 function createRecordReader(
   records: readonly unknown[],
   givenColumns: readonly CsvColumn[] | undefined,
-  header = true,
-  originalHeader?: readonly string[]
+  header = true
 ): RowSource {
   if (givenColumns !== undefined && !Array.isArray(givenColumns)) {
     throw new TypeError('`columns` must be an array.');
   }
-  const columnsOrKeys = givenColumns ? copyArray(givenColumns, assertColumn) : collectKeys(records, originalHeader);
+  const columnsOrKeys = givenColumns ? copyArray(givenColumns, assertColumn) : collectKeys(records);
   const columns = columnsOrKeys.map((column) => normalizeColumn(column));
   if (columns.length === 0) return { items: [], toRow: assertRow };
 
@@ -281,8 +248,8 @@ function assertRecord(record: unknown): Record<string, unknown> {
   return record as Record<string, unknown>;
 }
 
-function collectKeys(records: readonly unknown[], originalHeader?: readonly string[]): string[] {
-  const keys = new Set(originalHeader);
+function collectKeys(records: readonly unknown[]): string[] {
+  const keys = new Set<string>();
   for (let i = 0; i < records.length; i++) {
     for (const key of Object.keys(assertRecord(records[i]))) keys.add(key);
   }

@@ -43,32 +43,18 @@ test.each(['node', 'bun'])('the published package runs in %s as ESM and CommonJS
   expect(run(runtime, ['main.mjs'], consumerDirPath)).toBe(PROGRAM_OUTPUT);
 });
 
-test.each(['node', 'bun'])('preserves comments across ESM and CommonJS in %s', (runtime) => {
-  fs.writeFileSync(
-    path.join(consumerDirPath, 'mixed.mjs'),
-    `import { createRequire } from 'node:module';
-import * as esm from '@willbooster/csv';
-const cjs = createRequire(import.meta.url)('@willbooster/csv');
-for (const [reader, writer] of [[esm, cjs], [cjs, esm]]) {
-  const data = reader.parse('# file\\nid\\n# row\\n1\\n# end', { comments: true, columns: true });
-  process.stdout.write(writer.stringify(data, { comments: true }));
-}`
-  );
-  expect(run(runtime, ['mixed.mjs'], consumerDirPath)).toBe('# file\nid\n# row\n1\n# end\n'.repeat(2));
-});
-
-test('a browser bundle shares comments between both loaders', () => {
+test('a browser bundle handles hash fields with both loaders', () => {
   fs.writeFileSync(
     path.join(consumerDirPath, 'browser.js'),
     `import * as esm from '@willbooster/csv';
 const cjs = require('@willbooster/csv');
 const options = { comments: true };
 for (const [reader, writer] of [[esm, cjs], [cjs, esm]]) {
-  console.log(writer.stringify(reader.parse('# file\\n1', options), options));
+  console.log(writer.stringify(reader.parse('# file\\n1', options).reverse(), options));
 }`
   );
   run('bun', ['build', 'browser.js', '--target=browser', '--outfile=bundle.mjs'], consumerDirPath);
-  expect(run('node', ['bundle.mjs'], consumerDirPath)).toBe('# file\n1\n\n'.repeat(2));
+  expect(run('node', ['bundle.mjs'], consumerDirPath)).toBe('1\n# file\n\n'.repeat(2));
 });
 
 test.each(['node', 'bun'])(
@@ -101,8 +87,6 @@ const cases = {
       const shortFields = [i, j, i + j].map((n) => String(n).padEnd(100, 'a'));
       return (j % 11 === 10 ? '"' + 'a'.repeat(590) + '""' + j + '",' : i + j + ',') + shortFields.join(',');
     })),
-  preservedComment: (i) => parse(('# comment with a few words ' + i + '\\n' + ' '.repeat(4_000_000)).slice(0, 30),
-    { comments: true }),
   writtenPartOfLongText: (i) => stringify([[(i + 'a'.repeat(4_000_000)).slice(0, 80)]]),
 };
 const megabytes = {};

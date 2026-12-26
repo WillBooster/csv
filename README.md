@@ -65,7 +65,6 @@ try {
 
 | Option             | Default | Description                                                                                                                                    |
 | ------------------ | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `comments`         | `false` | Preserves [whole-line comments](#whole-line-comments) starting with `#`.                                                                       |
 | `columns`          | `false` | `true` returns records named by the first row. A list of names returns records too, and reads every row as data.                               |
 | `delimiter`        | `','`   | One character (UTF-16 code unit) other than `"`, CR, and LF.                                                                                   |
 | `relaxColumnCount` | `false` | Accepts rows whose number of fields differs from the first row or `columns`. Records then lack the missing columns and drop the excess fields. |
@@ -85,7 +84,6 @@ try {
 
 | Option               | Default  | Description                                                                                                                                     |
 | -------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `comments`           | `false`  | Writes [preserved comments](#whole-line-comments) and quotes first fields starting with `#`.                                                    |
 | `columns`            | inferred | Records only: keys or `{ key, header }` in output order. Defaults to any preserved header followed by remaining record keys in discovery order. |
 | `header`             | `true`   | Records only: whether to write the header row.                                                                                                  |
 | `delimiter`          | `','`    | One character (UTF-16 code unit) other than `"`, CR, and LF.                                                                                    |
@@ -104,8 +102,8 @@ try {
 - A row with a single empty field is written as `""` to tell it from an empty line. A row without fields (`[]`) is an
   empty line. `parse` skips it with `skipEmptyLines` and otherwise reads it as a row with one empty field, which among
   wider rows is an error without `relaxColumnCount`.
-- Without `columns`, a header preserved by `comments` comes first. Remaining keys follow in order of first appearance. `Object.keys` lists array indices
-  such as `2026` before the other keys of a record. Pass `columns` to choose another order.
+- Without `columns`, keys follow in order of first appearance. `Object.keys` lists array indices
+  such as `2026` before the other keys of a record. Pass `columns` to specify the order or write a header for empty input.
 - Every record is a row, and a missing value is an empty field. Without any column, no
   row is written.
 - Repeated header names are written as they are, but `parse` rejects them with `columns: true`.
@@ -113,28 +111,10 @@ try {
   whose first item is a row throws too, but nothing else in the data is checked. An output longer than the maximum
   string length of the engine throws `RangeError`.
 
-### Whole-line comments
+### Hash characters
 
-By default, `#` is data. Enable this extension on both calls to edit a file with comments.
-
-```ts
-const records = parse('# team\nid,name\n# lead\n1,Alice\n# end\n', { columns: true, comments: true });
-records[0].name = 'Ada';
-stringify(records, { comments: true });
-// '# team\nid,name\n# lead\n1,Ada\n# end\n'
-```
-
-- A comment starts with `#` at the very start of a row, after any initial BOM and before trimming. It ends at CR,
-  LF, CRLF or end of input. Quotes and delimiters in it are literal. A hash after whitespace, in a later field or
-  inside a multiline quoted field is data. Comment lines count toward error positions.
-- Edit the returned array in place, for example with `splice` to remove rows. A new array or a separate instance of the library loses the metadata. Leading and trailing comments stay at the ends.
-  Comments between rows follow the next row or record by identity, including after the header. Removing or replacing
-  that object omits its comments. Repeating it repeats its comments.
-- With `columns: true`, the original header determines the initial column order even with no records. New keys follow it.
-  Deleting a key leaves its header in place. Pass `columns` to remove or rename columns. For headerless records, pass the same `columns` list
-  and `header: false` when writing to keep positions even for numeric keys such as `2026`.
-- Comment text is preserved verbatim. Use `recordDelimiter` and `bom` to choose line endings and BOM as usual.
-  Only use this extension with readers that recognize comments. Formula neutralization applies only to CSV fields.
+A leading `#` is data, including in a header or on a new line inside a quoted field. Both functions ignore the deprecated
+`comments` option, even when set to `true`. Rows starting with `#` follow the same quoting and column count rules as other rows.
 
 ### Formula injection
 
@@ -150,15 +130,15 @@ programs read back. It lowers the risk but cannot cover every spreadsheet and im
 
 ### From csv-parse
 
-| csv-parse                          | @willbooster/csv                                                      |
-| ---------------------------------- | --------------------------------------------------------------------- |
-| `import ... from 'csv-parse/sync'` | `import { parse } from '@willbooster/csv'`                            |
-| `Buffer` input                     | Decode it to a string first                                           |
-| `bom: true`                        | Always on                                                             |
-| `relax_column_count`               | `relaxColumnCount`                                                    |
-| `skip_empty_lines`                 | `skipEmptyLines`                                                      |
-| `record_delimiter`                 | Not needed: every kind of line break ends a row, even when mixed      |
-| `cast`, `from_line`, `on_record`   | Edit in place for comments, otherwise use `map`, `slice`, or `filter` |
+| csv-parse                          | @willbooster/csv                                                 |
+| ---------------------------------- | ---------------------------------------------------------------- |
+| `import ... from 'csv-parse/sync'` | `import { parse } from '@willbooster/csv'`                       |
+| `Buffer` input                     | Decode it to a string first                                      |
+| `bom: true`                        | Always on                                                        |
+| `relax_column_count`               | `relaxColumnCount`                                               |
+| `skip_empty_lines`                 | `skipEmptyLines`                                                 |
+| `record_delimiter`                 | Not needed: every kind of line break ends a row, even when mixed |
+| `cast`, `from_line`, `on_record`   | Use `map`, `slice`, or `filter`                                  |
 
 - Duplicate column names throw instead of keeping the last column.
 - With `trim`, a last line holding only whitespace is an empty line even without a line break after it, so it is a row
