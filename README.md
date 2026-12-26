@@ -127,11 +127,11 @@ stringify(records, { comments: true });
 - A comment starts with `#` at the very start of a row, after any initial BOM and before trimming. It ends at CR,
   LF, CRLF or end of input. Quotes and delimiters in it are literal. A hash after whitespace, in a later field or
   inside a multiline quoted field is data. Comment lines count toward error positions.
-- Edit the returned array in place. A new array or a separate instance of the library loses the metadata. Leading and trailing comments stay at the ends.
+- Edit the returned array in place, for example with `splice` to remove rows. A new array or a separate instance of the library loses the metadata. Leading and trailing comments stay at the ends.
   Comments between rows follow the next row or record by identity, including after the header. Removing or replacing
   that object omits its comments. Repeating it repeats its comments.
 - With `columns: true`, the original header determines the initial column order even with no records. New keys follow it.
-  Pass `columns` to override it. For headerless records, pass the same `columns` list
+  Deleting a key leaves its header in place. Pass `columns` to remove or rename columns. For headerless records, pass the same `columns` list
   and `header: false` when writing to keep positions even for numeric keys such as `2026`.
 - Comment text is preserved verbatim. Use `recordDelimiter` and `bom` to choose line endings and BOM as usual.
   Only use this extension with readers that recognize comments. Formula neutralization applies only to CSV fields.
@@ -150,15 +150,15 @@ programs read back. It lowers the risk but cannot cover every spreadsheet and im
 
 ### From csv-parse
 
-| csv-parse                          | @willbooster/csv                                                 |
-| ---------------------------------- | ---------------------------------------------------------------- |
-| `import ... from 'csv-parse/sync'` | `import { parse } from '@willbooster/csv'`                       |
-| `Buffer` input                     | Decode it to a string first                                      |
-| `bom: true`                        | Always on                                                        |
-| `relax_column_count`               | `relaxColumnCount`                                               |
-| `skip_empty_lines`                 | `skipEmptyLines`                                                 |
-| `record_delimiter`                 | Not needed: every kind of line break ends a row, even when mixed |
-| `cast`, `from_line`, `on_record`   | Use `map`, `slice`, and `filter` on the result                   |
+| csv-parse                          | @willbooster/csv                                                      |
+| ---------------------------------- | --------------------------------------------------------------------- |
+| `import ... from 'csv-parse/sync'` | `import { parse } from '@willbooster/csv'`                            |
+| `Buffer` input                     | Decode it to a string first                                           |
+| `bom: true`                        | Always on                                                             |
+| `relax_column_count`               | `relaxColumnCount`                                                    |
+| `skip_empty_lines`                 | `skipEmptyLines`                                                      |
+| `record_delimiter`                 | Not needed: every kind of line break ends a row, even when mixed      |
+| `cast`, `from_line`, `on_record`   | Edit in place for comments, otherwise use `map`, `slice`, or `filter` |
 
 - Duplicate column names throw instead of keeping the last column.
 - With `trim`, a last line holding only whitespace is an empty line even without a line break after it, so it is a row

@@ -20,7 +20,7 @@ export type CsvColumnKey<T> = { [K in keyof T]-?: T[K] extends CsvValue ? K : ne
 export type CsvColumn<Key extends string = string> = Key | { key: Key; header: string };
 
 export interface StringifyOptions {
-  /** Emit preserved comments and quote first fields starting with `#`. Defaults to `false`. */
+  /** Emit comments from the original parsed array (copies lose them) and quote first fields starting with `#`. Defaults to `false`. */
   comments?: boolean;
   /** One UTF-16 code unit other than a double quote, CR, and LF. Defaults to `,`. */
   delimiter?: string;
