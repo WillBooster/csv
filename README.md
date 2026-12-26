@@ -82,14 +82,14 @@ try {
 
 `data` is an array of rows, written as they are, or an array of records.
 
-| Option               | Default  | Description                                                                                                                                     |
-| -------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `columns`            | inferred | Records only: keys or `{ key, header }` in output order. Defaults to any preserved header followed by remaining record keys in discovery order. |
-| `header`             | `true`   | Records only: whether to write the header row.                                                                                                  |
-| `delimiter`          | `','`    | One character (UTF-16 code unit) other than `"`, CR, and LF.                                                                                    |
-| `recordDelimiter`    | `'\n'`   | `'\n'`, `'\r\n'`, or `'\r'`, written after every row including the last one.                                                                    |
-| `bom`                | `false`  | Starts the output with a byte order mark, which Excel needs to read UTF-8.                                                                      |
-| `neutralizeFormulas` | `false`  | Prefixes `'` to strings that spreadsheets may evaluate. See [Formula injection](#formula-injection).                                            |
+| Option               | Default  | Description                                                                                                    |
+| -------------------- | -------- | -------------------------------------------------------------------------------------------------------------- |
+| `columns`            | inferred | Records only: keys or `{ key, header }` in output order. Defaults to record keys in order of first appearance. |
+| `header`             | `true`   | Records only: whether to write the header row.                                                                 |
+| `delimiter`          | `','`    | One character (UTF-16 code unit) other than `"`, CR, and LF.                                                   |
+| `recordDelimiter`    | `'\n'`   | `'\n'`, `'\r\n'`, or `'\r'`, written after every row including the last one.                                   |
+| `bom`                | `false`  | Starts the output with a byte order mark, which Excel needs to read UTF-8.                                     |
+| `neutralizeFormulas` | `false`  | Prefixes `'` to strings that spreadsheets may evaluate. See [Formula injection](#formula-injection).           |
 
 | Value                         | Field                                                             |
 | ----------------------------- | ----------------------------------------------------------------- |
@@ -102,7 +102,7 @@ try {
 - A row with a single empty field is written as `""` to tell it from an empty line. A row without fields (`[]`) is an
   empty line. `parse` skips it with `skipEmptyLines` and otherwise reads it as a row with one empty field, which among
   wider rows is an error without `relaxColumnCount`.
-- Without `columns`, keys follow in order of first appearance. `Object.keys` lists array indices
+- Without `columns`, the writer uses keys in order of first appearance. `Object.keys` lists array indices
   such as `2026` before the other keys of a record. Pass `columns` to specify the order or write a header for empty input.
 - Every record is a row, and a missing value is an empty field. Without any column, no
   row is written.
