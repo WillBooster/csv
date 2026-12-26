@@ -86,7 +86,7 @@ try {
 | Option               | Default  | Description                                                                                                                                               |
 | -------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `comments`           | `false`  | Writes [preserved comments](#whole-line-comments) and quotes first fields starting with `#`.                                                              |
-| `columns`            | all keys | Records only: the columns to write in this order, as keys or `{ key, header }`. By default, every key found in any record, in the order of `Object.keys`. |
+| `columns`            | all keys | Records only: the columns to write in this order, as keys or `{ key, header }`. Defaults to the preserved header followed by new keys in discovery order. |
 | `header`             | `true`   | Records only: whether to write the header row.                                                                                                            |
 | `delimiter`          | `','`    | One character (UTF-16 code unit) other than `"`, CR, and LF.                                                                                              |
 | `recordDelimiter`    | `'\n'`   | `'\n'`, `'\r\n'`, or `'\r'`, written after every row including the last one.                                                                              |
@@ -104,7 +104,7 @@ try {
 - A row with a single empty field is written as `""` to tell it from an empty line. A row without fields (`[]`) is an
   empty line. `parse` skips it with `skipEmptyLines` and otherwise reads it as a row with one empty field, which among
   wider rows is an error without `relaxColumnCount`.
-- Without `columns`, the keys come in the order in which the records first have them. `Object.keys` lists array indices
+- Without `columns`, a header preserved by `comments` comes first. Remaining keys follow in order of first appearance. `Object.keys` lists array indices
   such as `2026` before the other keys of a record. Pass `columns` to choose another order.
 - Every record is a row, and a missing value is an empty field. Without any column, no
   row is written.
@@ -127,11 +127,12 @@ stringify(records, { comments: true });
 - A comment starts with `#` at the very start of a row, after any initial BOM and before trimming. It ends at CR,
   LF, CRLF or end of input. Quotes and delimiters in it are literal. A hash after whitespace, in a later field or
   inside a multiline quoted field is data. Comment lines count toward error positions.
-- Edit the returned array in place. A new array loses the metadata. Leading and trailing comments stay at the ends.
+- Edit the returned array in place. A new array or a separate instance of the library loses the metadata. Leading and trailing comments stay at the ends.
   Comments between rows follow the next row or record by identity, including after the header. Removing or replacing
   that object omits its comments. Repeating it repeats its comments.
 - With `columns: true`, the original header determines the initial column order even with no records. New keys follow it.
-  Pass `columns` to override it. For headerless records, use `header: false` when writing.
+  Pass `columns` to override it. For headerless records, pass the same `columns` list
+  and `header: false` when writing to keep positions even for numeric keys such as `2026`.
 - Comment text is preserved verbatim. Use `recordDelimiter` and `bom` to choose line endings and BOM as usual.
   Only use this extension with readers that recognize comments. Formula neutralization applies only to CSV fields.
 

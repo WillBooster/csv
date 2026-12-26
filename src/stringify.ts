@@ -42,8 +42,8 @@ interface RecordOptions {
 }
 
 /**
- * Writes rows as they are, or records as the `columns` in that order below a header row. Without `columns`, every key
- * found in the records becomes a column, in order of first appearance.
+ * Writes rows as they are, or records as the `columns` in that order below a header row. Without `columns`, a header
+ * preserved by `comments` comes first, followed by remaining record keys in order of first appearance.
  *
  * @throws {TypeError} if an option is invalid, rows and records are mixed, or a value is not a {@link CsvValue}.
  *   An empty `columns` array writes no row and leaves the records unchecked.

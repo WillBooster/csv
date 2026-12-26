@@ -9,7 +9,7 @@ const MAX_LENGTH_IN_CHUNK = 128;
 const MAX_NAME_LENGTH_IN_MESSAGE = 100;
 
 export interface ParseOptions {
-  /** Preserve whole lines starting with `#` between rows for `stringify`. Defaults to `false`. */
+  /** Preserve whole lines starting with `#` at file edges and between rows for `stringify`. Defaults to `false`. */
   comments?: boolean;
   /** One UTF-16 code unit other than a double quote, CR, and LF. Defaults to `,`. */
   delimiter?: string;
