@@ -71,6 +71,8 @@ const cases = {
       const shortFields = [i, j, i + j].map((n) => String(n).padEnd(100, 'a'));
       return (j % 11 === 10 ? '"' + 'a'.repeat(590) + '""' + j + '",' : i + j + ',') + shortFields.join(',');
     })),
+  preservedComment: (i) => parse(('# comment with a few words ' + i + '\\n' + ' '.repeat(4_000_000)).slice(0, 30),
+    { comments: true }),
   writtenPartOfLongText: (i) => stringify([[(i + 'a'.repeat(4_000_000)).slice(0, 80)]]),
 };
 const megabytes = {};

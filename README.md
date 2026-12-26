@@ -65,6 +65,7 @@ try {
 
 | Option             | Default | Description                                                                                                                                    |
 | ------------------ | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `comments`         | `false` | Preserves [whole-line comments](#whole-line-comments) starting with `#`.                                                                       |
 | `columns`          | `false` | `true` returns records named by the first row. A list of names returns records too, and reads every row as data.                               |
 | `delimiter`        | `','`   | One character (UTF-16 code unit) other than `"`, CR, and LF.                                                                                   |
 | `relaxColumnCount` | `false` | Accepts rows whose number of fields differs from the first row or `columns`. Records then lack the missing columns and drop the excess fields. |
@@ -84,6 +85,7 @@ try {
 
 | Option               | Default  | Description                                                                                                                                               |
 | -------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `comments`           | `false`  | Writes [preserved comments](#whole-line-comments) and quotes first fields starting with `#`.                                                              |
 | `columns`            | all keys | Records only: the columns to write in this order, as keys or `{ key, header }`. By default, every key found in any record, in the order of `Object.keys`. |
 | `header`             | `true`   | Records only: whether to write the header row.                                                                                                            |
 | `delimiter`          | `','`    | One character (UTF-16 code unit) other than `"`, CR, and LF.                                                                                              |
@@ -110,6 +112,28 @@ try {
 - Invalid options, other values, and data mixing rows and records throw `TypeError`. With `columns: []`, data
   whose first item is a row throws too, but nothing else in the data is checked. An output longer than the maximum
   string length of the engine throws `RangeError`.
+
+### Whole-line comments
+
+By default, `#` is data. Enable this extension on both calls to edit a file with comments.
+
+```ts
+const records = parse('# team\nid,name\n# lead\n1,Alice\n# end\n', { columns: true, comments: true });
+records[0].name = 'Ada';
+stringify(records, { comments: true });
+// '# team\nid,name\n# lead\n1,Ada\n# end\n'
+```
+
+- A comment starts with `#` at the very start of a row, after any initial BOM and before trimming. It ends at CR,
+  LF, CRLF or end of input. Quotes and delimiters in it are literal. A hash after whitespace, in a later field or
+  inside a multiline quoted field is data. Comment lines count toward error positions.
+- Edit the returned array in place. A new array loses the metadata. Leading and trailing comments stay at the ends.
+  Comments between rows follow the next row or record by identity, including after the header. Removing or replacing
+  that object omits its comments. Repeating it repeats its comments.
+- With `columns: true`, the original header determines the initial column order even with no records. New keys follow it.
+  Pass `columns` to override it. For headerless records, use `header: false` when writing.
+- Comment text is preserved verbatim. Use `recordDelimiter` and `bom` to choose line endings and BOM as usual.
+  Only use this extension with readers that recognize comments. Formula neutralization applies only to CSV fields.
 
 ### Formula injection
 
