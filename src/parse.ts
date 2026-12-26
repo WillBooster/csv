@@ -89,8 +89,10 @@ function readCsv(input: string, options: CsvOptions, numbered: true): ParsedRow[
 // code-gauge-allow functionCognitiveComplexity -- Keep header detection and column count validation in one pass.
 function readCsv(input: string, options: CsvOptions, numbered = false): CsvRow[] {
   if (typeof input !== 'string') throw new TypeError('The input must be a string.');
-  const { columns, delimiter, recordDelimiter, relaxColumnCount, skipEmptyLines, trim } = normalizeOptions(options);
-  if (numbered && columns) throw new TypeError('parseRows does not accept named columns.');
+  const { columns, delimiter, recordDelimiter, relaxColumnCount, skipEmptyLines, trim } = normalizeOptions(
+    options,
+    numbered
+  );
   let expectedCount = Array.isArray(columns) ? columns.length : undefined;
   let toRecord = Array.isArray(columns) ? createRecordFactory(columns) : undefined;
 
@@ -127,11 +129,13 @@ function readCsv(input: string, options: CsvOptions, numbered = false): CsvRow[]
 }
 
 function normalizeOptions(
-  options: CsvOptions
+  options: CsvOptions,
+  numbered: boolean
 ): Required<Omit<ParseOptions, 'comments'>> & { columns: boolean | readonly string[] } {
   assertOptions(options);
+  const { columns: givenColumns = false } = options;
+  if (numbered && givenColumns !== false) throw new TypeError('parseRows does not accept named columns.');
   const {
-    columns: givenColumns = false,
     delimiter = ',',
     recordDelimiter = 'any',
     relaxColumnCount = false,
