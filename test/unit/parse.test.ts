@@ -64,8 +64,8 @@ describe('records', () => {
     ]);
   });
 
-  test('lack missing columns and drop excess fields when column counts are relaxed', () => {
-    const records = parse('a,b\n1\n1,2,3', { columns: true, relaxColumnCount: true });
+  test('omit missing columns when column counts are relaxed', () => {
+    const records = parse('a,b\n1\n1,2', { columns: true, relaxColumnCount: true });
     expect(records.map((record) => Object.entries(record))).toEqual([
       [['a', '1']],
       [
@@ -98,16 +98,20 @@ describe('records', () => {
 });
 
 describe('malformed input', () => {
-  test.each<[string, string, number, number, (ParseOptions & { columns?: true })?]>([
-    ['a quote in an unquoted field', 'a,b\n1,b"c"', 2, 4],
-    ['a space before a quote without trimming', 'a, "b"', 1, 4],
-    ['a character after a closing quote', '"a\r\nb",c\r"d"e', 3, 4],
-    ['an unterminated quote, at its opening quote', '\uFEFFa,"b\nc""\n', 1, 3],
-    ['a short row', 'a,b\n"1\n",2\n3\n', 4, 1],
-    ['a long row', 'a\n1,2', 2, 1],
-    ['an empty line among rows of several fields', 'a,b\n\n1,2', 2, 1],
-    ['a duplicate column name', '\na,b,a\n1,2,3', 2, 1, { columns: true, skipEmptyLines: true }],
-  ])('reports the position of %s', (_, input, line, column, options) => {
+  test.each<[string, number, number, number, number, (ParseOptions & { columns?: true })?]>([
+    ['a,b\n1,b"c"', 2, 4, 2, 2],
+    ['a, "b"', 1, 4, 1, 2],
+    ['\uFEFFa,"b\nc""\n', 1, 3, 1, 2],
+    ['a\n1,2', 2, 1, 2, 2],
+    ['a,b\n\n1,2', 2, 1, 2, 2],
+    ['\uFEFFa,b\n\n"c\nd",e\nf,"g', 5, 3, 4, 2, { skipEmptyLines: true }],
+    ['a,\rb,q"u', 2, 4, 1, 3, { recordDelimiter: '\n' }],
+    ['"a\r\nb",c\r"d"e', 3, 4, 2, 1],
+    ['a,b\n"1\n",2\n3\n', 4, 1, 3, 2],
+    ['a\n1,2,"x', 2, 5, 2, 3, { columns: true, relaxColumnCount: true }],
+    ['a\n1,2,3', 2, 1, 2, 2, { columns: true, relaxColumnCount: true }],
+    ['\na,b,a\n1,2,3', 2, 1, 2, 3, { columns: true, skipEmptyLines: true }],
+  ])('reports physical and logical positions in %j', (input, line, column, record, field, options) => {
     let error: unknown;
     try {
       parse(input, options as ParseOptions);
@@ -115,7 +119,7 @@ describe('malformed input', () => {
       error = error_;
     }
     expect(error).toBeInstanceOf(CsvParseError);
-    expect(error).toMatchObject({ column, line, name: 'CsvParseError' });
+    expect(error).toMatchObject({ column, line, record, field, name: 'CsvParseError' });
   });
 
   test.each(['', '::', '"', '\n', '\r'])('rejects the delimiter %j', (delimiter) => {
@@ -145,15 +149,37 @@ describe('malformed input', () => {
   });
 });
 
-test('fields beyond the columns are dropped but still checked', () => {
-  const options = { columns: ['id'], relaxColumnCount: true };
-  expect(parse('1,b,"c ""d"""\n2,"e"\n3', options)).toEqual([{ id: '1' }, { id: '2' }, { id: '3' }]);
-  expect(parse('id\n1,"a ""b"" c"', { columns: true, relaxColumnCount: true })).toEqual([{ id: '1' }]);
-  expect(parse('a\n\n', { columns: [], relaxColumnCount: true, skipEmptyLines: true })).toEqual([{}]);
-  for (const input of ['1,a"b', '1,"a""b', '1,"a""b"c']) {
-    expect(() => parse(input, options)).toThrow(CsvParseError);
-    expect(() => parse(input, { ...options, trim: true })).toThrow(CsvParseError);
-  }
+test('excess fields cannot be silently dropped even when column counts are relaxed', () => {
+  expect(() => parse('a\n1,', { columns: true, relaxColumnCount: true })).toThrow(CsvParseError);
+  expect(() => parse('1,"a ""b"" c"', { columns: ['id'], relaxColumnCount: true })).toThrow(CsvParseError);
+  expect(() => parse('a\n\n', { columns: [], relaxColumnCount: true, skipEmptyLines: true })).toThrow(CsvParseError);
+});
+
+describe('record delimiters', () => {
+  test('keeps bare CR in LF-delimited exports', () => {
+    expect(parse('id,note\n1,a\rb\n2,\r\n', { columns: true, recordDelimiter: '\n' })).toEqual([
+      { id: '1', note: 'a\rb' },
+      { id: '2', note: '\r' },
+    ]);
+  });
+
+  test('keeps LF after CR in CR-delimited exports', () => {
+    expect(parse('a\r\nb\r', { recordDelimiter: '\r' })).toEqual([['a'], ['\nb']]);
+  });
+
+  test('matches the entire CRLF sequence outside quotes', () => {
+    expect(parse('a\rb\nc\r\n"x\r\ny"\r\n\r\n\r', { recordDelimiter: '\r\n', skipEmptyLines: true })).toEqual([
+      ['a\rb\nc'],
+      ['x\r\ny'],
+      ['\r'],
+    ]);
+    expect(parse(' "a" \r\n\n b ', { recordDelimiter: '\r\n', trim: true })).toEqual([['a'], ['b']]);
+    expect(() => parse('"a"\rb', { recordDelimiter: '\r\n' })).toThrow(CsvParseError);
+  });
+
+  test('rejects unsupported record delimiters', () => {
+    expect(() => parse('', { recordDelimiter: 'auto' as 'any' })).toThrow(TypeError);
+  });
 });
 
 test('options are read once', () => {

@@ -12,9 +12,11 @@ export interface ParseOptions {
   comments?: boolean;
   /** One UTF-16 code unit other than a double quote, CR, and LF. Defaults to `,`. */
   delimiter?: string;
+  /** Only this sequence ends a row outside quotes. Defaults to `any`, which accepts CRLF, LF and CR together. */
+  recordDelimiter?: 'any' | '\n' | '\r\n' | '\r';
   /**
-   * Accepts rows whose number of fields differs from that of the first row or the column names. Rows are returned as
-   * they are, while records lack the missing columns and drop the excess fields. Defaults to `false`, which throws.
+   * Accepts rows of different lengths. Records omit missing columns and always reject excess fields.
+   * Defaults to `false`, which requires equal lengths.
    */
   relaxColumnCount?: boolean;
   /**
@@ -33,11 +35,17 @@ export class CsvParseError extends Error {
   readonly line: number;
   /** 1-based position in the line, in UTF-16 code units. A byte order mark does not count. */
   readonly column: number;
+  /** 1-based record including the header and skipped empty lines. Quoted line breaks stay in the same record. */
+  readonly record: number;
+  /** 1-based field, or the first missing or excess field for a column count error. */
+  readonly field: number;
 
-  constructor(message: string, line: number, column: number) {
+  constructor(message: string, line: number, column: number, record = line, field = 1) {
     super(`${message} (line ${line}, column ${column})`);
     this.line = line;
     this.column = column;
+    this.record = record;
+    this.field = field;
   }
 }
 
@@ -58,28 +66,30 @@ export function parse<const Name extends string>(
   options: ParseOptions & { columns: true | readonly Name[] }
 ): Partial<Record<Name, string>>[];
 // code-gauge-allow functionCognitiveComplexity -- Keep header detection and column count validation in one pass.
-// code-gauge-allow functionNcss -- Splitting the row loop would spread its mutable header state across functions.
 export function parse(
   input: string,
   options: ParseOptions & { columns?: boolean | readonly string[] } = {}
 ): string[][] | Partial<Record<string, string>>[] {
   if (typeof input !== 'string') throw new TypeError('The input must be a string.');
-  const { columns, delimiter, relaxColumnCount, skipEmptyLines, trim } = normalizeOptions(options);
+  const { columns, delimiter, recordDelimiter, relaxColumnCount, skipEmptyLines, trim } = normalizeOptions(options);
   let expectedCount = Array.isArray(columns) ? columns.length : undefined;
   let toRecord = Array.isArray(columns) ? createRecordFactory(columns) : undefined;
 
-  const reader = new RowReader(input, delimiter, trim);
-  if (Array.isArray(columns)) reader.maxFieldCount = Math.max(columns.length, 1);
+  const reader = new RowReader(input, delimiter, trim, recordDelimiter);
   const rows: string[][] = [];
   const records: Record<string, string>[] = [];
   while (reader.position < input.length) {
     const start = reader.position;
-    const count = reader.readRow(skipEmptyLines);
+    const count = reader.readRow(skipEmptyLines, toRecord ? expectedCount : undefined);
     if (count === 0) continue;
 
     expectedCount ??= count;
-    if (count !== expectedCount && !relaxColumnCount) {
-      throw createError(input, start, `Expected ${expectedCount} fields but found ${count}`);
+    if (count !== expectedCount && (!relaxColumnCount || (toRecord && count > expectedCount))) {
+      throw reader.error(
+        start,
+        Math.min(count, expectedCount) + 1,
+        `Expected ${expectedCount} fields but found ${count}`
+      );
     }
     if (toRecord) {
       records.push(toRecord(reader.fields, count));
@@ -87,10 +97,9 @@ export function parse(
       // The copy has no spare capacity, unlike an array that grew field by field.
       const fields = reader.fields.slice(0, count);
       if (columns) {
-        const checkName = createNameCheck((message) => createError(input, start, message));
+        const checkName = createNameCheck((message, field) => reader.error(start, field, message));
         for (const name of fields) checkName(name);
         toRecord = createRecordFactory(fields);
-        reader.maxFieldCount = count;
         continue;
       }
       rows.push(fields);
@@ -106,11 +115,15 @@ function normalizeOptions(
   const {
     columns: givenColumns = false,
     delimiter = ',',
+    recordDelimiter = 'any',
     relaxColumnCount = false,
     skipEmptyLines = false,
     trim = false,
   } = options;
   assertDelimiter(delimiter);
+  if (!['any', '\n', '\r\n', '\r'].includes(recordDelimiter)) {
+    throw new TypeError(String.raw`The record delimiter must be any, \n, \r\n, or \r.`);
+  }
   assertFlag('relaxColumnCount', relaxColumnCount);
   assertFlag('skipEmptyLines', skipEmptyLines);
   assertFlag('trim', trim);
@@ -121,7 +134,7 @@ function normalizeOptions(
         createNameCheck((message) => new TypeError(message))
       )
     : givenColumns;
-  return { columns, delimiter, relaxColumnCount, skipEmptyLines, trim };
+  return { columns, delimiter, recordDelimiter, relaxColumnCount, skipEmptyLines, trim };
 }
 
 function assertColumns(columns: unknown): void {
@@ -130,14 +143,14 @@ function assertColumns(columns: unknown): void {
   }
 }
 
-function createNameCheck(createNameError: (message: string) => Error): (name: unknown) => string {
+function createNameCheck(createNameError: (message: string, field: number) => Error): (name: unknown) => string {
   const seen = new Set<string>();
   return (name) => {
-    if (typeof name !== 'string') throw createNameError('A column name must be a string');
+    if (typeof name !== 'string') throw createNameError('A column name must be a string', seen.size + 1);
     if (seen.has(name)) {
       const shownName =
         name.length > MAX_NAME_LENGTH_IN_MESSAGE ? `${name.slice(0, MAX_NAME_LENGTH_IN_MESSAGE)}…` : name;
-      throw createNameError(`The column name ${JSON.stringify(shownName)} is duplicated`);
+      throw createNameError(`The column name ${JSON.stringify(shownName)} is duplicated`, seen.size + 1);
     }
     seen.add(name);
     return name;
@@ -154,8 +167,7 @@ function createRecordFactory(
   }
   return (fields, fieldCount) => {
     const record: Record<string, string> = {};
-    const count = Math.min(names.length, fieldCount);
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < fieldCount; i++) {
       record[names[i] as string] = fields[i] as string;
     }
     return record;
@@ -176,30 +188,31 @@ function isAssignable(name: string): boolean {
  */
 class RowReader {
   /** Unused, but V8 discards the optimized code when garbage collection removes the last instance and its hidden class. */
-  static readonly idleReader = new RowReader('', ',', false);
+  static readonly idleReader = new RowReader('', ',', false, 'any');
 
   position: number;
   /** Starts with the fields of the last row. Reused for every row, so it may end with fields of earlier rows. */
   readonly fields: string[] = [];
-  /** Further fields are checked and counted without storing them. Must be positive to detect empty lines. */
-  maxFieldCount = Number.POSITIVE_INFINITY;
 
   private readonly input: string;
   private readonly delimiter: string;
   private readonly delimiterCode: number;
   private readonly trim: boolean;
+  private readonly recordDelimiter: string;
+  private record = 0;
   private nextDelimiter = -1;
   private nextQuote = -1;
-  private nextLf = -1;
+  private nextRecord = -1;
   private nextCr = -1;
-  private isDiscarded = false;
   private chunk = '';
   private chunkStart = 0;
   private chunkEnd = 0;
   /** The number of characters of the chunk that fields refer to, including up to two quotes and a delimiter for each. */
   private usedLength = MAX_CHUNK_LENGTH;
 
-  constructor(input: string, delimiter: string, trim: boolean) {
+  constructor(input: string, delimiter: string, trim: boolean, recordDelimiter: string) {
+    this.recordDelimiter = recordDelimiter;
+    if (recordDelimiter !== 'any') this.nextCr = input.length;
     this.input = input;
     this.delimiter = delimiter;
     this.delimiterCode = delimiter.charCodeAt(0);
@@ -207,50 +220,70 @@ class RowReader {
     this.position = input.startsWith(BYTE_ORDER_MARK) ? 1 : 0;
   }
 
-  readRow(skipEmptyLines: boolean): number {
+  error(position: number, field: number, message: string): CsvParseError {
+    const { input, record } = this;
+    let line = 1;
+    let lineStart = input.startsWith(BYTE_ORDER_MARK) ? 1 : 0;
+    for (let i = lineStart; i < position; i++) {
+      const code = input.charCodeAt(i);
+      if (code === LF || (code === CR && input.charCodeAt(i + 1) !== LF)) {
+        line++;
+        lineStart = i + 1;
+      }
+    }
+    return new CsvParseError(message, line, position - lineStart + 1, record, field);
+  }
+
+  readRow(skipEmptyLines: boolean, limit = Number.POSITIVE_INFINITY): number {
+    this.record++;
     const { fields, input, trim } = this;
     let count = 0;
-    let isQuoted: boolean;
+    let fieldStart: number;
     let position = this.position - 1;
     do {
       position++;
       if (trim) position = this.skipWhitespace(position);
-      isQuoted = input.charCodeAt(position) === QUOTE;
-      this.isDiscarded = count >= this.maxFieldCount;
-      const field = isQuoted ? this.readQuotedField(position) : this.readUnquotedField(position);
-      if (!this.isDiscarded) fields[count] = field;
+      fieldStart = position;
+      // Validate the entire row without copying potentially large values that cannot fit the named record.
+      const keep = count < limit;
+      const value =
+        input.charCodeAt(position) === QUOTE
+          ? this.readQuotedField(position, count + 1, keep)
+          : this.readUnquotedField(position, count + 1, keep);
+      if (keep) fields[count] = value;
       count++;
       position = this.position;
     } while (input.charCodeAt(position) === this.delimiterCode);
 
-    this.position += input.startsWith('\r\n', position) ? 2 : 1;
-    return skipEmptyLines && count === 1 && !isQuoted && fields[0] === '' ? 0 : count;
+    this.position +=
+      this.recordDelimiter === 'any' ? (input.startsWith('\r\n', position) ? 2 : 1) : this.recordDelimiter.length;
+    return skipEmptyLines && count === 1 && position === fieldStart ? 0 : count;
   }
 
-  private readUnquotedField(start: number): string {
+  private readUnquotedField(start: number, field: number, keep: boolean): string {
     // Rows often have many fields without any or with one character, for which the searches below would be slow.
-    if (this.isFieldEnd(this.input.charCodeAt(start))) {
+    if (this.isFieldEnd(start)) {
       this.position = start;
       return '';
     }
-    if (this.isFieldEnd(this.input.charCodeAt(start + 1))) {
+    if (this.isFieldEnd(start + 1)) {
       this.position = start + 1;
-      return this.isDiscarded ? '' : this.input.charAt(start);
+      return keep ? this.input.charAt(start) : '';
     }
     const end = this.findFieldEnd(start);
     if (this.nextQuote < start) this.nextQuote = this.findFrom('"', start);
     if (this.nextQuote < end) {
-      throw createError(this.input, this.nextQuote, 'Unexpected quote in an unquoted field');
+      throw this.error(this.nextQuote, field, 'Unexpected quote in an unquoted field');
     }
     this.position = end;
-    if (this.isDiscarded) return '';
+    if (!keep) return '';
     if (!this.trim) return this.copy(start, end);
     // The result refers to the whitespace too, which is no more than even the shortest chunk may hold for nothing.
     if (end - start <= MIN_CHUNK_LENGTH) return this.copy(start, end).trimEnd();
     return this.copy(start, start + this.input.slice(start, end).trimEnd().length);
   }
 
-  private readQuotedField(openingQuote: number): string {
+  private readQuotedField(openingQuote: number, field: number, keep: boolean): string {
     const { input } = this;
     let escapeCount = 0;
     let closingQuote = input.indexOf('"', openingQuote + 1);
@@ -258,14 +291,14 @@ class RowReader {
       escapeCount++;
       closingQuote = input.indexOf('"', closingQuote + 2);
     }
-    if (closingQuote === -1) throw createError(input, openingQuote, 'Unterminated quoted field');
+    if (closingQuote === -1) throw this.error(openingQuote, field, 'Unterminated quoted field');
 
     const end = this.trim ? this.skipWhitespace(closingQuote + 1) : closingQuote + 1;
-    if (end < input.length && !this.isFieldEnd(input.charCodeAt(end))) {
-      throw createError(input, end, 'Unexpected character after a closing quote');
+    if (end < input.length && !this.isFieldEnd(end)) {
+      throw this.error(end, field, 'Unexpected character after a closing quote');
     }
     this.position = end;
-    if (this.isDiscarded) return '';
+    if (!keep) return '';
     if (escapeCount === 0) return this.copy(openingQuote + 1, closingQuote);
     // Engines may return the only part that is not empty as it is.
     if (escapeCount === 1 && input.charCodeAt(closingQuote - 1) === QUOTE)
@@ -297,9 +330,11 @@ class RowReader {
   /** Returns the position of the next delimiter, line break, or end of the input. */
   private findFieldEnd(start: number): number {
     if (this.nextDelimiter < start) this.nextDelimiter = this.findFrom(this.delimiter, start);
-    if (this.nextLf < start) this.nextLf = this.findFrom('\n', start);
+    if (this.nextRecord < start) {
+      this.nextRecord = this.findFrom(this.recordDelimiter === 'any' ? '\n' : this.recordDelimiter, start);
+    }
     if (this.nextCr < start) this.nextCr = this.findFrom('\r', start);
-    return Math.min(this.nextDelimiter, this.nextLf, this.nextCr);
+    return Math.min(this.nextDelimiter, this.nextRecord, this.nextCr);
   }
 
   private findFrom(character: string, start: number): number {
@@ -314,13 +349,18 @@ class RowReader {
       const code = input.charCodeAt(position);
       // Calling `trim` for each space would be slow.
       if (code === SPACE && delimiterCode !== SPACE) continue;
-      if (this.isFieldEnd(code) || input.charAt(position).trim() !== '') break;
+      if (this.isFieldEnd(position) || input.charAt(position).trim() !== '') break;
     }
     return position;
   }
 
-  private isFieldEnd(code: number): boolean {
-    return code === this.delimiterCode || code === LF || code === CR;
+  private isFieldEnd(position: number): boolean {
+    const code = this.input.charCodeAt(position);
+    if (code === this.delimiterCode) return true;
+    return (
+      (code === LF || code === CR) &&
+      (this.recordDelimiter === 'any' || this.input.startsWith(this.recordDelimiter, position))
+    );
   }
 
   /**
@@ -370,8 +410,8 @@ class RowReader {
   private findLastOpenQuote(text: string, lastQuote: number, startsInQuotes: boolean): number | undefined {
     // Following all quotes is slow, and one between a field end and other text can only be the opening or closing one.
     if (!this.trim && lastQuote > 0 && lastQuote < text.length - 1 && text.charCodeAt(lastQuote - 1) !== QUOTE) {
-      const isAfterFieldEnd = this.isFieldEnd(text.charCodeAt(lastQuote - 1));
-      if (isAfterFieldEnd !== this.isFieldEnd(text.charCodeAt(lastQuote + 1))) {
+      const isAfterFieldEnd = this.isFieldEnd(this.chunkStart + lastQuote - 1);
+      if (isAfterFieldEnd !== this.isFieldEnd(this.chunkStart + lastQuote + 1)) {
         return isAfterFieldEnd ? lastQuote : undefined;
       }
     }
@@ -396,17 +436,4 @@ class RowReader {
 function copyText(text: string, start: number, end: number): string {
   // Joining two strings copies them, whereas `+` may only refer to them.
   return [text.slice(start, start + 1), text.slice(start + 1, end)].join('');
-}
-
-function createError(input: string, position: number, message: string): CsvParseError {
-  let line = 1;
-  let lineStart = input.startsWith(BYTE_ORDER_MARK) ? 1 : 0;
-  for (let i = lineStart; i < position; i++) {
-    const code = input.charCodeAt(i);
-    if (code === LF || (code === CR && input.charCodeAt(i + 1) !== LF)) {
-      line++;
-      lineStart = i + 1;
-    }
-  }
-  return new CsvParseError(message, line, position - lineStart + 1);
 }
