@@ -83,15 +83,15 @@ try {
 
 `data` is an array of rows, written as they are, or an array of records.
 
-| Option               | Default  | Description                                                                                                                                               |
-| -------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `comments`           | `false`  | Writes [preserved comments](#whole-line-comments) and quotes first fields starting with `#`.                                                              |
-| `columns`            | all keys | Records only: the columns to write in this order, as keys or `{ key, header }`. Defaults to the preserved header followed by new keys in discovery order. |
-| `header`             | `true`   | Records only: whether to write the header row.                                                                                                            |
-| `delimiter`          | `','`    | One character (UTF-16 code unit) other than `"`, CR, and LF.                                                                                              |
-| `recordDelimiter`    | `'\n'`   | `'\n'`, `'\r\n'`, or `'\r'`, written after every row including the last one.                                                                              |
-| `bom`                | `false`  | Starts the output with a byte order mark, which Excel needs to read UTF-8.                                                                                |
-| `neutralizeFormulas` | `false`  | Prefixes `'` to strings that spreadsheets may evaluate. See [Formula injection](#formula-injection).                                                      |
+| Option               | Default  | Description                                                                                                                                     |
+| -------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `comments`           | `false`  | Writes [preserved comments](#whole-line-comments) and quotes first fields starting with `#`.                                                    |
+| `columns`            | inferred | Records only: keys or `{ key, header }` in output order. Defaults to any preserved header followed by remaining record keys in discovery order. |
+| `header`             | `true`   | Records only: whether to write the header row.                                                                                                  |
+| `delimiter`          | `','`    | One character (UTF-16 code unit) other than `"`, CR, and LF.                                                                                    |
+| `recordDelimiter`    | `'\n'`   | `'\n'`, `'\r\n'`, or `'\r'`, written after every row including the last one.                                                                    |
+| `bom`                | `false`  | Starts the output with a byte order mark, which Excel needs to read UTF-8.                                                                      |
+| `neutralizeFormulas` | `false`  | Prefixes `'` to strings that spreadsheets may evaluate. See [Formula injection](#formula-injection).                                            |
 
 | Value                         | Field                                                             |
 | ----------------------------- | ----------------------------------------------------------------- |
