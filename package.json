@@ -61,7 +61,7 @@
     "@types/bun": "1.5.0",
     "@types/node": "26.6.12",
     "@willbooster/oxlint-config": "1.4.9",
-    "@willbooster/wb": "24.6.2",
+    "@willbooster/wb": "25.1.2",
     "build-ts": "21.0.47",
     "csv-parse": "7.0.3",
     "lefthook": "2.3.3",
