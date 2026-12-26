@@ -36,9 +36,11 @@ afterAll(() => {
 test.each(['node', 'bun'])('the published package runs in %s as ESM and CommonJS', (runtime) => {
   const names = '{ CsvParseError, parse, stringify }';
   fs.writeFileSync(path.join(consumerDirPath, 'main.mjs'), `import ${names} from '@willbooster/csv';${PROGRAM}`);
-  fs.writeFileSync(path.join(consumerDirPath, 'main.cjs'), `const ${names} = require('@willbooster/csv');${PROGRAM}`);
+  for (const target of ['@willbooster/csv', './node_modules/@willbooster/csv/dist/index.cjs']) {
+    fs.writeFileSync(path.join(consumerDirPath, 'main.cjs'), `const ${names} = require('${target}');${PROGRAM}`);
+    expect(run(runtime, ['main.cjs'], consumerDirPath)).toBe(PROGRAM_OUTPUT);
+  }
   expect(run(runtime, ['main.mjs'], consumerDirPath)).toBe(PROGRAM_OUTPUT);
-  expect(run(runtime, ['main.cjs'], consumerDirPath)).toBe(PROGRAM_OUTPUT);
 });
 
 test.each(['node', 'bun'])('preserves comments across ESM and CommonJS in %s', (runtime) => {
