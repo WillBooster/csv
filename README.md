@@ -147,6 +147,7 @@ programs read back. It lowers the risk but cannot cover every spreadsheet and im
 | `record_delimiter`                 | `recordDelimiter` for LF, CRLF or CR. Defaults to `'any'` |
 | `cast`, `from_line`, `on_record`   | Use `map`, `slice`, or `filter`                           |
 
+- With `relaxColumnCount: true`, named records reject excess fields. Omit `columns` to keep all cells as row arrays.
 - Duplicate column names throw instead of keeping the last column.
 - With `trim`, a last line holding only whitespace is an empty line even without a line break after it, so it is a row
   unless `skipEmptyLines` is set.
