@@ -1,3 +1,4 @@
+import { type Comments, commentsByData } from './comments.js';
 import { assertDelimiter, assertFlag, assertOptions, copyArray, CR, LF, QUOTE } from './options.js';
 
 const BYTE_ORDER_MARK = '\uFEFF';
@@ -8,6 +9,8 @@ const MAX_LENGTH_IN_CHUNK = 128;
 const MAX_NAME_LENGTH_IN_MESSAGE = 100;
 
 export interface ParseOptions {
+  /** Preserve whole lines starting with `#` at file edges and between rows for `stringify`. Defaults to `false`. */
+  comments?: boolean;
   /** One UTF-16 code unit other than a double quote, CR, and LF. Defaults to `,`. */
   delimiter?: string;
   /**
@@ -55,20 +58,70 @@ export function parse<const Name extends string>(
   input: string,
   options: ParseOptions & { columns: true | readonly Name[] }
 ): Partial<Record<Name, string>>[];
+// code-gauge-allow functionCognitiveComplexity -- Keep header detection and column count validation in one pass.
+// code-gauge-allow functionNcss -- Splitting the row loop would spread its mutable header state across functions.
 export function parse(
   input: string,
   options: ParseOptions & { columns?: boolean | readonly string[] } = {}
 ): string[][] | Partial<Record<string, string>>[] {
   if (typeof input !== 'string') throw new TypeError('The input must be a string.');
+  const { columns, comments, delimiter, relaxColumnCount, skipEmptyLines, trim } = normalizeOptions(options);
+  let expectedCount = Array.isArray(columns) ? columns.length : undefined;
+  let toRecord = Array.isArray(columns) ? createRecordFactory(columns) : undefined;
+
+  const reader = new RowReader(input, delimiter, trim);
+  if (Array.isArray(columns)) reader.maxFieldCount = Math.max(columns.length, 1);
+  const rows: string[][] = [];
+  const records: Record<string, string>[] = [];
+  const data = columns ? records : rows;
+  const notes: Comments | undefined = comments ? { leading: [], before: new WeakMap(), trailing: [] } : undefined;
+  while (reader.position < input.length) {
+    const start = reader.position;
+    const count = reader.readRow(notes, data.length, skipEmptyLines);
+    if (count === 0) continue;
+
+    expectedCount ??= count;
+    if (count !== expectedCount && !relaxColumnCount) {
+      throw createError(input, start, `Expected ${expectedCount} fields but found ${count}`);
+    }
+    if (toRecord) {
+      records.push(toRecord(reader.fields, count));
+    } else {
+      // The copy has no spare capacity, unlike an array that grew field by field.
+      const fields = reader.fields.slice(0, count);
+      if (columns) {
+        const checkName = createNameCheck((message) => createError(input, start, message));
+        for (const name of fields) checkName(name);
+        toRecord = createRecordFactory(fields);
+        if (notes) notes.header = fields;
+        reader.maxFieldCount = count;
+        continue;
+      }
+      rows.push(fields);
+    }
+    if (notes?.trailing.length) {
+      notes.before.set(data.at(-1) as object, notes.trailing);
+      notes.trailing = [];
+    }
+  }
+  if (notes) commentsByData.set(data, notes);
+  return data;
+}
+
+function normalizeOptions(
+  options: ParseOptions & { columns?: boolean | readonly string[] }
+): Required<ParseOptions> & { columns: boolean | readonly string[] } {
   assertOptions(options);
   const {
     columns: givenColumns = false,
+    comments = false,
     delimiter = ',',
     relaxColumnCount = false,
     skipEmptyLines = false,
     trim = false,
   } = options;
   assertDelimiter(delimiter);
+  assertFlag('comments', comments);
   assertFlag('relaxColumnCount', relaxColumnCount);
   assertFlag('skipEmptyLines', skipEmptyLines);
   assertFlag('trim', trim);
@@ -79,38 +132,7 @@ export function parse(
         createNameCheck((message) => new TypeError(message))
       )
     : givenColumns;
-  let expectedCount = Array.isArray(columns) ? columns.length : undefined;
-  let toRecord = Array.isArray(columns) ? createRecordFactory(columns) : undefined;
-
-  const reader = new RowReader(input, delimiter, trim);
-  if (Array.isArray(columns)) reader.maxFieldCount = Math.max(columns.length, 1);
-  const rows: string[][] = [];
-  const records: Record<string, string>[] = [];
-  while (reader.position < input.length) {
-    const start = reader.position;
-    const count = reader.readRow();
-    if (reader.isEmptyLine && skipEmptyLines) continue;
-
-    expectedCount ??= count;
-    if (count !== expectedCount && !relaxColumnCount) {
-      throw createError(input, start, `Expected ${expectedCount} fields but found ${count}`);
-    }
-    if (toRecord) {
-      records.push(toRecord(reader.fields, count));
-      continue;
-    }
-    // The copy has no spare capacity, unlike an array that grew field by field.
-    const fields = reader.fields.slice(0, count);
-    if (columns) {
-      const checkName = createNameCheck((message) => createError(input, start, message));
-      for (const name of fields) checkName(name);
-      toRecord = createRecordFactory(fields);
-      reader.maxFieldCount = count;
-    } else {
-      rows.push(fields);
-    }
-  }
-  return columns ? records : rows;
+  return { columns, comments, delimiter, relaxColumnCount, skipEmptyLines, trim };
 }
 
 function assertColumns(columns: unknown): void {
@@ -170,8 +192,7 @@ class RowReader {
   position: number;
   /** Starts with the fields of the last row. Reused for every row, so it may end with fields of earlier rows. */
   readonly fields: string[] = [];
-  isEmptyLine = false;
-  /** Further fields are checked and counted, but read as empty strings. Must be positive to detect empty lines. */
+  /** Further fields are checked and counted without storing them. Must be positive to detect empty lines. */
   maxFieldCount = Number.POSITIVE_INFINITY;
 
   private readonly input: string;
@@ -197,8 +218,23 @@ class RowReader {
     this.position = input.startsWith(BYTE_ORDER_MARK) ? 1 : 0;
   }
 
-  /** Returns the number of fields. */
-  readRow(): number {
+  readRow(notes: Comments | undefined, rowCount: number, skipEmptyLines: boolean): number {
+    if (notes && this.input.startsWith('#', this.position)) {
+      const lines = rowCount > 0 || notes.header ? notes.trailing : notes.leading;
+      lines.push(this.readComment());
+      return 0;
+    }
+    return this.readFields(skipEmptyLines);
+  }
+
+  private readComment(): string {
+    const start = this.position;
+    const end = this.findLineEnd(start);
+    this.position = end + (this.input.startsWith('\r\n', end) ? 2 : 1);
+    return this.copy(start, end);
+  }
+
+  private readFields(skipEmptyLines: boolean): number {
     const { fields, input, trim } = this;
     let count = 0;
     let isQuoted: boolean;
@@ -208,13 +244,14 @@ class RowReader {
       if (trim) position = this.skipWhitespace(position);
       isQuoted = input.charCodeAt(position) === QUOTE;
       this.isDiscarded = count >= this.maxFieldCount;
-      fields[count++] = isQuoted ? this.readQuotedField(position) : this.readUnquotedField(position);
+      const field = isQuoted ? this.readQuotedField(position) : this.readUnquotedField(position);
+      if (!this.isDiscarded) fields[count] = field;
+      count++;
       position = this.position;
     } while (input.charCodeAt(position) === this.delimiterCode);
 
-    this.isEmptyLine = count === 1 && !isQuoted && fields[0] === '';
     this.position += input.startsWith('\r\n', position) ? 2 : 1;
-    return count;
+    return skipEmptyLines && count === 1 && !isQuoted && fields[0] === '' ? 0 : count;
   }
 
   private readUnquotedField(start: number): string {
@@ -287,9 +324,13 @@ class RowReader {
   /** Returns the position of the next delimiter, line break, or end of the input. */
   private findFieldEnd(start: number): number {
     if (this.nextDelimiter < start) this.nextDelimiter = this.findFrom(this.delimiter, start);
+    return Math.min(this.nextDelimiter, this.findLineEnd(start));
+  }
+
+  private findLineEnd(start: number): number {
     if (this.nextLf < start) this.nextLf = this.findFrom('\n', start);
     if (this.nextCr < start) this.nextCr = this.findFrom('\r', start);
-    return Math.min(this.nextDelimiter, this.nextLf, this.nextCr);
+    return Math.min(this.nextLf, this.nextCr);
   }
 
   private findFrom(character: string, start: number): number {
